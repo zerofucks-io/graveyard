@@ -1,0 +1,71 @@
+# 🪦 Graveyard
+
+**Built with ZeroFucks**
+
+Find your dead projects, read their tombstones, and bury them without losing anything.
+
+```
+     ____________________________
+    /                            \
+    |           R.I.P.           |
+    |        todo-app-v3         |
+    |                            |
+    |       Mar - Apr 2024       |
+    |     TypeScript · React     |
+    |                            |
+    |     "final fix (real)"     |
+    |                            |
+    |    Left for todo-app-v4    |
+    |____________________________|
+
+  [b]ury  [s]pare  [n]ext  [q]uit
+```
+
+## Install
+
+Needs Go and git. Works on Linux, macOS and Windows.
+
+```sh
+git clone https://github.com/zerofucks-io/graveyard
+cd graveyard
+go build .
+./graveyard
+```
+
+No folders to name and no config. It finds your local drives itself.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `graveyard` | find the dead, then bury or spare them |
+| `graveyard scan [-v]` | just list them (`-v` adds what was skipped and what is alive) |
+| `graveyard why <folder>` | explain the verdict on a folder |
+| `graveyard bury <folder>` | bury one project |
+| `graveyard list` | show what is buried |
+| `graveyard raise <name>` | put it back where it was |
+| `graveyard spare <folder>` | never ask about it again |
+| `graveyard share [--hide-names] [--upload]` | draw your cemetery as a PNG |
+
+`--upload` sends only that picture to imgbb, after asking. It needs your own key in `IMGBB_API_KEY`.
+
+## How it avoids burying your machine
+
+- **Looks only where your work is.** OS folders, hidden folders, package caches, package-manager installs, apps, SDKs, cloud-sync folders, network shares and pendrives are skipped.
+- **Knows whose it is.** Repos with no commit under your git email are listed as strangers. Folders without git are marked for you to check.
+- **Dead means six months** without a commit or an edit to a file git doesn't ignore.
+- **Old isn't dead if it's used.** Running processes, services, scheduled tasks, startup items, `PATH`, shell setup, links, editable Python installs and Docker mounts all block burial.
+- **Verify, then delete.** The archive is written, read back and compared by SHA-256, and the folder is checked for changes before it goes. There is no "bury all".
+- **Leaves out only what can be rebuilt:** git ignores it, tracks nothing in it, and the file that recreates it exists. `.env`, data, stashes and uncommitted work are kept.
+
+## Stacks
+
+Go, Rust, Python, Jupyter, JavaScript, TypeScript, Java, Kotlin, Scala, Groovy, Clojure, C, C++, C#, F#, Visual Basic, Swift, Objective-C, Ruby, PHP, Perl, Lua, R, Julia, Dart, Elixir, Erlang, Haskell, OCaml, Nim, Zig, Crystal, D, Elm, Solidity, Verilog, VHDL, Assembly, Shell, PowerShell, SQL, Terraform, Nix, GDScript, Fortran, Vue, Svelte and more, plus common frameworks.
+
+## Know the limits
+
+- Archives live in `~/.graveyard` (set `GRAVEYARD_HOME` to move it). They are **not encrypted** and **not a backup**.
+- Extended attributes and file ownership are not preserved. Hard links come back as separate copies.
+- Processes of other users are not visible without admin rights.
+- No check can find every use of a folder, such as a script on another machine.
+- Folders with sockets, unreadable files, mounted drives or linked git worktrees are refused.
