@@ -5,6 +5,9 @@ on:
   pull_request:
 permissions:
   contents: read
+env:
+  # Each push to main is released as SERIES.<run number>.
+  SERIES: "0.2"
 jobs:
   test:
     strategy:
@@ -19,4 +22,61 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./...
       - run: go test ./...
-      - run: go build ./...
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: bash scripts/build.sh "$SERIES.$GITHUB_RUN_NUMBER"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  # Start the real downloads on each system before anyone else does.
+  try:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, file: graveyard-linux-x64 }
+          - { os: macos-latest, file: graveyard-macos-apple-silicon }
+          - { os: windows-latest, file: graveyard-windows-x64 }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      FILE: ${{ matrix.file }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+      - run: if [ -f "$FILE.zip" ]; then unzip -q "$FILE.zip"; else tar -xzf "$FILE.tar.gz"; fi
+      - run: |
+          "./$FILE/graveyard" version | tee version.txt
+          grep -qF "$SERIES.$GITHUB_RUN_NUMBER " version.txt
+      - run: '"./$FILE/graveyard" scan'
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, try]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="v$SERIES.$GITHUB_RUN_NUMBER"
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Graveyard $tag" --generate-notes

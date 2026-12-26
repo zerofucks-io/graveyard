@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"time"
@@ -17,7 +18,18 @@ import (
 	"github.com/zerofucks-io/graveyard/internal/share"
 )
 
-var version = "0.2.0"
+// version is set by scripts/build.sh; `go install` records its own.
+var version = ""
+
+func versionText() string {
+	if version != "" {
+		return version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
+		return strings.TrimPrefix(info.Main.Version, "v")
+	}
+	return "dev"
+}
 
 const help = `
   graveyard                 find the dead, then bury or spare them
@@ -357,7 +369,7 @@ func run(args []string) error {
 		fmt.Print(help)
 		return nil
 	case "version", "--version":
-		fmt.Println("graveyard", version, "· Built with ZeroFucks")
+		fmt.Println("graveyard", versionText(), "· Built with ZeroFucks")
 		return nil
 	}
 	s, err := grave.Open()

@@ -8,14 +8,21 @@ Find your dead projects, read their tombstones, and bury them without losing any
 
 ## Install
 
-Needs Go and git. Works on Linux, macOS and Windows.
+Download, unpack and run. You need git, and nothing else.
+
+| | |
+|---|---|
+| **Windows** | [x64](https://github.com/zerofucks-io/graveyard/releases/latest/download/graveyard-windows-x64.zip) · [ARM](https://github.com/zerofucks-io/graveyard/releases/latest/download/graveyard-windows-arm64.zip) |
+| **macOS** | [Apple silicon](https://github.com/zerofucks-io/graveyard/releases/latest/download/graveyard-macos-apple-silicon.tar.gz) · [Intel](https://github.com/zerofucks-io/graveyard/releases/latest/download/graveyard-macos-intel.tar.gz) |
+| **Linux** | [x64](https://github.com/zerofucks-io/graveyard/releases/latest/download/graveyard-linux-x64.tar.gz) · [ARM](https://github.com/zerofucks-io/graveyard/releases/latest/download/graveyard-linux-arm64.tar.gz) |
+
+The builds aren't signed, so Windows and macOS may warn you the first time. Checksums are in each [release](https://github.com/zerofucks-io/graveyard/releases).
+
+With Go installed, this works too:
 
 ```sh
 go install github.com/zerofucks-io/graveyard@latest
-graveyard
 ```
-
-If the command isn't found, add `~/go/bin` to your `PATH`.
 
 No folders to name and no config. It finds your local drives itself.
 
@@ -59,3 +66,7 @@ Go, Rust, Python, Jupyter, JavaScript, TypeScript, Java, Kotlin, Scala, Groovy, 
 ## Credits
 
 The picture uses [Cinzel](https://github.com/NDISCOVER/Cinzel) and [EB Garamond](https://github.com/octaviopardo/EBGaramond12), both under the SIL Open Font License (see `internal/share/fonts`).
+
+## License
+
+[MIT](LICENSE)
