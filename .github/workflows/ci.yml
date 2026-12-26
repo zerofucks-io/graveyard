@@ -57,7 +57,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: dist
-      - run: if [ -f "$FILE.zip" ]; then unzip -q "$FILE.zip"; else tar -xzf "$FILE.tar.gz"; fi
+      - run: if [ -f "$FILE.zip" ]; then pwsh -NoProfile -Command "Expand-Archive $FILE.zip ."; else tar -xzf "$FILE.tar.gz"; fi
       - run: |
           "./$FILE/graveyard" version | tee version.txt
           grep -qF "$SERIES.$GITHUB_RUN_NUMBER " version.txt
