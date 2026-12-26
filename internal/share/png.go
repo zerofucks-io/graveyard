@@ -22,8 +22,8 @@ type Stone struct{ Name, Dates, Words, Cause, Stack string }
 
 const (
 	maxCols, maxStones = 4, 24
-	stoneW, stoneH   = 300, 320
-	gap, top, bottom = 30, 190, 110
+	stoneW, stoneH     = 300, 320
+	gap, top, bottom   = 30, 190, 110
 )
 
 var (
@@ -72,8 +72,8 @@ func stone(img *image.RGBA, x, y, inset int, c color.RGBA) {
 // PNG writes a picture of the graves to path.
 func PNG(path string, stones []Stone, total int, summary string) error {
 	shown := min(len(stones), maxStones)
-	rows := max(1, (shown+cols-1)/cols)
 	cols := min(maxCols, max(2, shown))
+	rows := max(1, (shown+cols-1)/cols)
 	width := cols*stoneW + (cols+1)*gap
 	height := top + rows*(stoneH+gap) + bottom
 	img := image.NewRGBA(image.Rect(0, 0, width, height))
