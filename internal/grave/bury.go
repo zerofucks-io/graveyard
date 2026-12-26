@@ -25,7 +25,7 @@ var testHook = func() {}
 // crashHook lets tests stop just before the delete.
 var crashHook = func() {}
 
-func (s *Store) write(path string, root string, entries []Entry) (err error) {
+func (s *Store) write(path string, root string, entries []Entry, m *meter) (err error) {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
@@ -53,7 +53,7 @@ func (s *Store) write(path string, root string, entries []Entry) (err error) {
 		if err != nil {
 			return err
 		}
-		_, err = io.CopyN(tw, src, e.Size)
+		_, err = io.CopyN(tw, m.reader(src), e.Size)
 		src.Close()
 		if err != nil {
 			return fmt.Errorf("%s changed while being archived: %w", e.Path, err)
@@ -91,7 +91,7 @@ func each(path string, fn func(*tar.Header, io.Reader) error) error {
 }
 
 // verify reads the archive back and compares every entry with what was found on disk.
-func verify(path string, entries []Entry) error {
+func verify(path string, entries []Entry, m *meter) error {
 	want := map[string]Entry{}
 	for _, e := range entries {
 		want[e.Path] = e
@@ -104,7 +104,7 @@ func verify(path string, entries []Entry) error {
 		}
 		if h.Typeflag == tar.TypeReg {
 			sum := sha256.New()
-			if _, err := io.Copy(sum, r); err != nil {
+			if _, err := io.Copy(sum, m.reader(r)); err != nil {
 				return err
 			}
 			if hex.EncodeToString(sum.Sum(nil)) != e.Sum {
@@ -124,12 +124,12 @@ func verify(path string, entries []Entry) error {
 }
 
 // unchanged checks that the folder still holds exactly what was archived.
-func unchanged(root string, p *Plan) error {
+func unchanged(root string, p *Plan, m *meter) error {
 	left := map[string]bool{}
 	for _, l := range p.Left {
 		left[l] = true
 	}
-	now, err := collect(root, func(rel string) bool { return left[filepath.ToSlash(rel)] })
+	now, err := collect(root, func(rel string) bool { return left[filepath.ToSlash(rel)] }, m)
 	if err != nil {
 		return err
 	}
@@ -194,9 +194,9 @@ func (s *Store) Bury(p *Plan, cause string) (*Grave, error) {
 		Cause: cause, Bytes: p.Freed, Left: p.Left, Packages: p.Packages, Entries: p.Entries, State: "deleting"}
 	final := s.archive(g.ID)
 	partial := final + ".partial"
-	err = s.write(partial, p.Path, p.Entries)
+	err = s.write(partial, p.Path, p.Entries, s.stage("Archiving", p.Bytes))
 	if err == nil {
-		err = verify(partial, p.Entries)
+		err = verify(partial, p.Entries, s.stage("Verifying", p.Bytes))
 	}
 	if err == nil {
 		err = os.Rename(partial, final)
@@ -229,13 +229,14 @@ func (s *Store) Bury(p *Plan, cause string) (*Grave, error) {
 	if err := os.Rename(p.Path, aside); err != nil {
 		return abort(fmt.Errorf("the folder is busy: %w", err))
 	}
-	if err := unchanged(aside, p); err != nil {
+	if err := unchanged(aside, p, s.stage("Rechecking", p.Bytes)); err != nil {
 		if back := os.Rename(aside, p.Path); back != nil {
 			return nil, fmt.Errorf("folder changed (%v); it is now at %s", err, aside)
 		}
 		return abort(err)
 	}
 	crashHook()
+	s.stage("Deleting", 0)
 	if err := remove(aside); err != nil {
 		return nil, fmt.Errorf("the archive is safe, but part of the folder is left at %s: %w", aside, err)
 	}

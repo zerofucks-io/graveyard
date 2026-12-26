@@ -59,7 +59,20 @@ func TestBuryThenRaise(t *testing.T) {
 	if strings.Join(plan.Left, ",") != "node_modules" {
 		t.Fatalf("left out %v", plan.Left)
 	}
+	stages := map[string]int64{}
+	s.Progress = func(stage string, done, total int64) {
+		if done < stages[stage] || total > 0 && done > total {
+			t.Errorf("%s went to %d of %d", stage, done, total)
+		}
+		stages[stage] = done
+	}
 	g, err := s.Bury(plan, "test")
+	for _, stage := range []string{"Archiving", "Verifying", "Rechecking"} {
+		if stages[stage] != plan.Bytes {
+			t.Errorf("%s stopped at %d of %d", stage, stages[stage], plan.Bytes)
+		}
+	}
+	clear(stages)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +261,7 @@ func TestSecondGraveyardStaysOutOfTheWay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other := &Store{s.Dir}
+	other := &Store{Dir: s.Dir}
 	ran := false
 	testHook = func() { // the record says "deleting", as after a crash
 		ran = true

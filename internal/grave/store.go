@@ -36,7 +36,10 @@ type Grave struct {
 }
 
 // Store is the graveyard folder.
-type Store struct{ Dir string }
+type Store struct {
+	Dir      string
+	Progress Progress // optional
+}
 
 // Open returns the store in $GRAVEYARD_HOME, or ~/.graveyard.
 func Open() (*Store, error) {
@@ -52,7 +55,7 @@ func Open() (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Store{dir}, os.MkdirAll(dir, 0o700)
+	return &Store{Dir: dir}, os.MkdirAll(dir, 0o700)
 }
 
 // lock keeps two graveyards from burying, raising or recovering at once. The

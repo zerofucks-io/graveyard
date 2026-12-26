@@ -90,19 +90,19 @@ func pythonPackages(venv string) []string {
 	return out
 }
 
-func hashFile(path string) (string, int64, error) {
+func hashFile(path string, m *meter) (string, int64, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", 0, err
 	}
 	defer f.Close()
 	h := sha256.New()
-	n, err := io.Copy(h, f)
+	n, err := io.Copy(h, m.reader(f))
 	return hex.EncodeToString(h.Sum(nil)), n, err
 }
 
 // collect describes everything under root except the folders in skip.
-func collect(root string, skip func(rel string) bool) ([]Entry, error) {
+func collect(root string, skip func(rel string) bool, m *meter) ([]Entry, error) {
 	var entries []Entry
 	rootInfo, err := os.Lstat(root)
 	if err != nil {
@@ -134,7 +134,7 @@ func collect(root string, skip func(rel string) bool) ([]Entry, error) {
 				return err
 			}
 		case info.Mode().IsRegular():
-			if e.Sum, e.Size, err = hashFile(p); err != nil {
+			if e.Sum, e.Size, err = hashFile(p, m); err != nil {
 				return fmt.Errorf("can't read %s: %w", p, err)
 			}
 		default:
@@ -221,7 +221,7 @@ func (s *Store) Plan(dir string) (*Plan, error) {
 			return nil
 		})
 		return true
-	})
+	}, s.stage("Reading", 0))
 	if err != nil {
 		return nil, fmt.Errorf("refusing to bury %s: %w", dir, err)
 	}

@@ -31,7 +31,7 @@ func onlyArchived(root string, g *Grave) bool {
 	for _, e := range g.Entries {
 		want[e.Path] = e
 	}
-	now, err := collect(root, func(rel string) bool { return left[filepath.ToSlash(rel)] })
+	now, err := collect(root, func(rel string) bool { return left[filepath.ToSlash(rel)] }, nil)
 	if err != nil {
 		return false
 	}
@@ -73,9 +73,9 @@ func (s *Store) Recover() []string {
 				notes = append(notes, fmt.Sprintf("%s: the interrupted burial is complete.", g.Name))
 			}
 		}
-		damaged := verify(s.archive(g.ID), g.Entries) != nil
+		damaged := verify(s.archive(g.ID), g.Entries, nil) != nil
 		switch {
-		case errAside == nil && errHere != nil && unchanged(aside, plan) == nil:
+		case errAside == nil && errHere != nil && unchanged(aside, plan, nil) == nil:
 			if os.Rename(aside, g.Path) == nil {
 				undo()
 				continue
@@ -85,7 +85,7 @@ func (s *Store) Recover() []string {
 				finish()
 				continue
 			}
-		case errAside != nil && errHere == nil && unchanged(g.Path, plan) == nil:
+		case errAside != nil && errHere == nil && unchanged(g.Path, plan, nil) == nil:
 			undo()
 			continue
 		case errAside != nil && os.IsNotExist(errHere) && !damaged:

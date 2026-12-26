@@ -158,6 +158,14 @@ func report(c *cemetery, res *scan.Result) {
 	}
 }
 
+// withBar runs fn with a progress bar, which is gone before it returns.
+func withBar(s *grave.Store, fn func() error) error {
+	b := newBar()
+	s.Progress = b.set
+	defer func() { s.Progress = nil; b.stop() }()
+	return fn()
+}
+
 // bury shows exactly what will happen to one folder and asks before doing it.
 func bury(s *grave.Store, p *scan.Project, path, cause string) (bool, error) {
 	snap := inuse.Take() // checked again at the moment of burial
@@ -167,7 +175,8 @@ func bury(s *grave.Store, p *scan.Project, path, cause string) (bool, error) {
 	if why := append(neededBy(p), snap.Uses(path)...); len(why) > 0 {
 		return false, fmt.Errorf("it is in use: %s", strings.Join(why, "; "))
 	}
-	plan, err := s.Plan(path)
+	var plan *grave.Plan
+	err := withBar(s, func() (err error) { plan, err = s.Plan(path); return })
 	if err != nil {
 		return false, err
 	}
@@ -193,7 +202,8 @@ func bury(s *grave.Store, p *scan.Project, path, cause string) (bool, error) {
 	if (p == nil || p.Kind != scan.Yours) && !yes("This may not be your own work. Really bury it?") {
 		return false, nil
 	}
-	g, err := s.Bury(plan, cause)
+	var g *grave.Grave
+	err = withBar(s, func() (err error) { g, err = s.Bury(plan, cause); return })
 	if err != nil {
 		return false, err
 	}
@@ -420,7 +430,7 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := s.Raise(g); err != nil {
+		if err := withBar(s, func() error { return s.Raise(g) }); err != nil {
 			return err
 		}
 		fmt.Printf("  %s %s is back at %s\n", green("It lives."), clean(g.Name), clean(g.Path))

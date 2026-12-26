@@ -44,7 +44,11 @@ func (s *Store) Raise(g *Grave) error {
 	if _, err := os.Lstat(g.Path); err == nil {
 		return fmt.Errorf("%s already exists, so nothing was restored", g.Path)
 	}
-	if err := verify(s.archive(g.ID), g.Entries); err != nil {
+	var size int64
+	for _, e := range g.Entries {
+		size += e.Size
+	}
+	if err := verify(s.archive(g.ID), g.Entries, s.stage("Verifying", size)); err != nil {
 		return fmt.Errorf("the archive is damaged, so nothing was restored: %w", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(g.Path), 0o755); err != nil {
@@ -63,6 +67,7 @@ func (s *Store) Raise(g *Grave) error {
 	defer root.Close()
 
 	var links []*tar.Header
+	restoring := s.stage("Restoring", size)
 	err = each(s.archive(g.ID), func(h *tar.Header, r io.Reader) error {
 		name := filepath.FromSlash(strings.TrimSuffix(h.Name, "/"))
 		if name == "." {
@@ -82,7 +87,7 @@ func (s *Store) Raise(g *Grave) error {
 		if err != nil {
 			return err
 		}
-		if _, err := io.Copy(f, r); err != nil {
+		if _, err := io.Copy(f, restoring.reader(r)); err != nil {
 			f.Close()
 			return err
 		}
@@ -97,9 +102,10 @@ func (s *Store) Raise(g *Grave) error {
 			return fmt.Errorf("can't recreate link %s: %w", h.Name, err)
 		}
 	}
+	checking := s.stage("Checking", size)
 	for _, e := range g.Entries {
 		if e.Mode.IsRegular() {
-			sum, _, err := hashFile(filepath.Join(tmp, filepath.FromSlash(e.Path)))
+			sum, _, err := hashFile(filepath.Join(tmp, filepath.FromSlash(e.Path)), checking)
 			if err != nil || sum != e.Sum {
 				return fmt.Errorf("restored %s does not match; the archive was kept", e.Path)
 			}
