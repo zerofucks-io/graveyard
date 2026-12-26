@@ -112,6 +112,10 @@ func (s *Store) Raise(g *Grave) error {
 		}
 		_ = root.Chtimes(name, e.Time, e.Time)
 	}
+	// Windows won't rename a folder that is still open.
+	if err := root.Close(); err != nil {
+		return err
+	}
 	if err := os.Rename(tmp, g.Path); err != nil {
 		return err
 	}
