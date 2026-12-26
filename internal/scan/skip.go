@@ -14,6 +14,7 @@ var skipNames = map[string]string{
 	"anaconda3": "installed tool", "miniconda3": "installed tool", "miniforge3": "installed tool",
 	"linuxbrew": "installed tool", "homebrew": "installed tool", "steamapps": "game library",
 	"lost+found": "system", "$recycle.bin": "trash", "system volume information": "system",
+	"android-sdk": "installed SDK", "toolchains": "installed SDK",
 	"dropbox": "cloud sync", "onedrive": "cloud sync", "google drive": "cloud sync",
 }
 
@@ -74,6 +75,12 @@ func installedByContent(dir string, names map[string]bool) string {
 			return "installed application"
 		}
 	}
+	if names["platform-tools"] || names["cmdline-tools"] || names["build-tools"] && names["platforms"] {
+		return "installed SDK"
+	}
+	if names["source.properties"] && names["package.xml"] {
+		return "installed SDK"
+	}
 	if names["bin"] {
 		for _, sdk := range []string{"flutter", "flutter.bat"} {
 			if _, err := os.Stat(filepath.Join(dir, "bin", sdk)); err == nil {
@@ -87,11 +94,31 @@ func installedByContent(dir string, names map[string]bool) string {
 	return ""
 }
 
+// toolDirs finds folders that tools announce through variables such as
+// ANDROID_HOME, JAVA_HOME or VCPKG_ROOT.
+func toolDirs(home string) map[string]string {
+	out := map[string]string{}
+	for _, kv := range os.Environ() {
+		k, v, _ := strings.Cut(kv, "=")
+		k = strings.ToUpper(k)
+		if !strings.HasSuffix(k, "_HOME") && !strings.HasSuffix(k, "_ROOT") && !strings.HasSuffix(k, "_SDK") {
+			continue
+		}
+		if v = filepath.Clean(v); filepath.IsAbs(v) && !within(home, v) {
+			out[v] = "installed tool ($" + k + ")"
+		}
+	}
+	return out
+}
+
 // skipDir says why a folder must not be entered, or "" if it may be.
 func skipDir(path, name, home string) string {
 	lower := strings.ToLower(name)
 	if why := skipNames[lower]; why != "" {
 		return why
+	}
+	if strings.HasSuffix(name, ".graveyard-doomed") {
+		return "interrupted burial"
 	}
 	if strings.HasPrefix(name, ".") {
 		return "hidden folder"

@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -33,6 +34,8 @@ type Project struct {
 	Commits    int
 	Dirty      bool
 	Stashes    int
+	NeededBy   []string // other projects that point into this one
+	points     []string
 	Linked     bool // a worktree or submodule checkout
 	Dead       bool
 	SizeOnDisk int64
@@ -57,6 +60,10 @@ var manifests = []string{"package.json", "pyproject.toml", "requirements.txt", "
 	"pom.xml", "build.gradle", "build.gradle.kts", "CMakeLists.txt", "Makefile", "composer.json", "Gemfile",
 	"pubspec.yaml", "mix.exs", "Package.swift", "build.sbt", "deno.json", "stack.yaml", "build.zig",
 	"project.clj", "shard.yml", "Project.toml", "DESCRIPTION", "dune-project", "foundry.toml", "project.godot"}
+
+// weak manifests also turn up inside tools and SDKs, so on their own, without
+// git, they don't make a project.
+var weak = map[string]bool{"Makefile": true, "CMakeLists.txt": true, "DESCRIPTION": true, "setup.py": true}
 
 func within(p, dir string) bool {
 	rel, err := filepath.Rel(dir, p)
@@ -132,7 +139,7 @@ func (w *walker) walk(dir string, isRoot bool) {
 			return
 		}
 		for _, m := range manifests {
-			if names[m] && repoCount(dir, w.home, 0) < 2 {
+			if names[m] && !weak[m] && repoCount(dir, w.home, 0) < 2 {
 				w.found = append(w.found, dir)
 				return
 			}
@@ -222,6 +229,9 @@ func (w *walker) inspect(dir string, mine map[string]bool, now time.Time) *Proje
 		p.LastWords, p.Commits = r.message, r.commits
 	}
 	p.Dirty, p.Stashes = r.dirty, r.stashes
+	if r.stashed.After(p.Died) {
+		p.Died, p.Evidence = r.stashed, "last stash"
+	}
 
 	files := Files(dir, r.ok)
 	var oldest time.Time
@@ -246,6 +256,7 @@ func (w *walker) inspect(dir string, mine map[string]bool, now time.Time) *Proje
 		p.Born = oldest
 	}
 	p.Stack = Stack(dir, files)
+	p.points = pointsTo(dir, files)
 	p.Dead = !p.Died.IsZero() && now.Sub(p.Died) > DeadAfter
 	if p.Dead { // the whole folder, including history and dependencies
 		p.SizeOnDisk = diskSize(dir)
@@ -265,6 +276,8 @@ func diskSize(dir string) (n int64) {
 	return n
 }
 
+var unfinished = regexp.MustCompile(`(?i)\b(wip|todo|tmp|temp|almost|work in progress)\b`)
+
 func causes(all []*Project) {
 	for _, p := range all {
 		var next *Project
@@ -275,6 +288,7 @@ func causes(all []*Project) {
 				next = o
 			}
 		}
+		life := p.Died.Sub(p.Born)
 		switch {
 		case p.Dirty:
 			p.Cause = "Interrupted mid-sentence"
@@ -284,6 +298,14 @@ func causes(all []*Project) {
 			p.Cause = "Never got past hello"
 		case p.repo.ok && !p.repo.remote:
 			p.Cause = "Nobody ever knew"
+		case p.repo.ok && p.Commits > 5 && life <= 72*time.Hour:
+			p.Cause = "Burned out in a weekend"
+		case unfinished.MatchString(p.LastWords):
+			p.Cause = "Died a work in progress"
+		case p.Commits >= 300:
+			p.Cause = "Loved, then forgotten"
+		case life > 2*365*24*time.Hour:
+			p.Cause = "Old age"
 		default:
 			p.Cause = "Faded away quietly"
 		}
@@ -306,6 +328,9 @@ func Run(o Options) *Result {
 		}
 	}
 	w := &walker{home: home, res: res, seen: map[string]bool{}, blocked: map[string]string{}, tick: o.Progress}
+	for d, why := range toolDirs(home) {
+		w.blocked[d] = why
+	}
 	for _, m := range mounts {
 		w.blocked[m] = "mount point" // eligible drives are walked as their own root
 	}
@@ -342,6 +367,7 @@ func Run(o Options) *Result {
 			res.Projects = append(res.Projects, p)
 		}
 	}
+	neighbours(res.Projects)
 	causes(res.Projects)
 	sort.Slice(res.Projects, func(i, j int) bool { return res.Projects[i].Died.Before(res.Projects[j].Died) })
 	return res

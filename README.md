@@ -4,33 +4,18 @@
 
 Find your dead projects, read their tombstones, and bury them without losing anything.
 
-```
-     ____________________________
-    /                            \
-    |           R.I.P.           |
-    |        todo-app-v3         |
-    |                            |
-    |       Mar - Apr 2024       |
-    |     TypeScript · React     |
-    |                            |
-    |     "final fix (real)"     |
-    |                            |
-    |    Left for todo-app-v4    |
-    |____________________________|
-
-  [b]ury  [s]pare  [n]ext  [q]uit
-```
+![A cemetery drawn by graveyard share](docs/cemetery.png)
 
 ## Install
 
 Needs Go and git. Works on Linux, macOS and Windows.
 
 ```sh
-git clone https://github.com/zerofucks-io/graveyard
-cd graveyard
-go build .
-./graveyard
+go install github.com/zerofucks-io/graveyard@latest
+graveyard
 ```
+
+If the command isn't found, add `~/go/bin` to your `PATH`.
 
 No folders to name and no config. It finds your local drives itself.
 
@@ -45,6 +30,7 @@ No folders to name and no config. It finds your local drives itself.
 | `graveyard list` | show what is buried |
 | `graveyard raise <name>` | put it back where it was |
 | `graveyard spare <folder>` | never ask about it again |
+| `graveyard stats` | the coroner's report: lifespans, weapon of choice, deadliest month |
 | `graveyard share [--hide-names] [--upload]` | draw your cemetery as a PNG |
 
 `--upload` sends only that picture to imgbb, after asking. It needs your own key in `IMGBB_API_KEY`.
@@ -54,8 +40,8 @@ No folders to name and no config. It finds your local drives itself.
 - **Looks only where your work is.** OS folders, hidden folders, package caches, package-manager installs, apps, SDKs, cloud-sync folders, network shares and pendrives are skipped.
 - **Knows whose it is.** Repos with no commit under your git email are listed as strangers. Folders without git are marked for you to check.
 - **Dead means six months** without a commit or an edit to a file git doesn't ignore.
-- **Old isn't dead if it's used.** Running processes, services, scheduled tasks, startup items, `PATH`, shell setup, links, editable Python installs and Docker mounts all block burial.
-- **Verify, then delete.** The archive is written, read back and compared by SHA-256, and the folder is checked for changes before it goes. There is no "bury all".
+- **Old isn't dead if it's used.** Running processes, services, scheduled tasks, startup items, `PATH`, shell setup, links, editable Python installs, Docker mounts and other projects that point into it (`file:../lib`, `replace => ../x`) all block burial. If Docker is installed but not running, you get a warning instead.
+- **Verify, then delete.** The archive is written, read back and compared by SHA-256, and the folder is checked for changes before it goes. There is no "bury all". If the power goes out halfway, the next run finishes or undoes the burial.
 - **Leaves out only what can be rebuilt:** git ignores it, tracks nothing in it, and the file that recreates it exists. `.env`, data, stashes and uncommitted work are kept.
 
 ## Stacks
@@ -69,3 +55,7 @@ Go, Rust, Python, Jupyter, JavaScript, TypeScript, Java, Kotlin, Scala, Groovy, 
 - Processes of other users are not visible without admin rights.
 - No check can find every use of a folder, such as a script on another machine.
 - Folders with sockets, unreadable files, mounted drives or linked git worktrees are refused.
+
+## Credits
+
+The picture uses [Cinzel](https://github.com/NDISCOVER/Cinzel) and [EB Garamond](https://github.com/octaviopardo/EBGaramond12), both under the SIL Open Font License (see `internal/share/fonts`).

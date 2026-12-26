@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/zerofucks-io/graveyard/internal/scan"
 )
@@ -40,6 +41,8 @@ type Plan struct {
 	Bytes    int64    // to be archived
 	Freed    int64    // total on disk
 	Secrets  []string
+	Recent   string // a file git ignores that changed lately
+	RecentAt time.Time
 	Packages map[string][]string
 }
 
@@ -225,6 +228,9 @@ func (s *Store) Plan(dir string) (*Plan, error) {
 	for _, e := range p.Entries {
 		p.Bytes += e.Size
 		base := filepath.Base(e.Path)
+		if e.Mode.IsRegular() && !strings.HasPrefix(e.Path, ".git/") && e.Time.After(p.RecentAt) {
+			p.Recent, p.RecentAt = e.Path, e.Time
+		}
 		if e.Mode.IsRegular() && (strings.HasPrefix(base, ".env") || strings.HasSuffix(base, ".pem") || strings.HasSuffix(base, ".key")) {
 			p.Secrets = append(p.Secrets, e.Path)
 		}

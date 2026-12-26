@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -16,7 +17,7 @@ import (
 	"github.com/zerofucks-io/graveyard/internal/share"
 )
 
-var version = "0.1.0"
+var version = "0.2.0"
 
 const help = `
   graveyard                 find the dead, then bury or spare them
@@ -27,6 +28,7 @@ const help = `
   graveyard list            show what is buried
   graveyard raise <name>    put a project back where it was
   graveyard spare <folder>  never ask about it again
+  graveyard stats           the coroner's report
   graveyard share           draw your cemetery as a PNG
         --hide-names        no names or commit messages in the picture
         --upload            upload it to imgbb (asks first, needs IMGBB_API_KEY)
@@ -81,6 +83,13 @@ type cemetery struct {
 	alive                               int
 }
 
+func neededBy(p *scan.Project) (why []string) {
+	if p != nil && len(p.NeededBy) > 0 {
+		why = append(why, "another project points into it: "+strings.Join(p.NeededBy, ", "))
+	}
+	return why
+}
+
 func survey(res *scan.Result, spared map[string]bool) *cemetery {
 	c := &cemetery{uses: map[string][]string{}, snap: inuse.Take()}
 	for _, p := range res.Projects {
@@ -91,7 +100,7 @@ func survey(res *scan.Result, spared map[string]bool) *cemetery {
 		if spared[p.Path] {
 			continue
 		}
-		if why := c.snap.Uses(p.Path); len(why) > 0 {
+		if why := append(neededBy(p), c.snap.Uses(p.Path)...); len(why) > 0 {
 			c.uses[p.Path] = why
 			c.quiet = append(c.quiet, p)
 			continue
@@ -155,7 +164,7 @@ func bury(s *grave.Store, p *scan.Project, path, cause string) (bool, error) {
 	if len(snap.Failed) > 0 {
 		return false, fmt.Errorf("can't tell what is in use: %s", strings.Join(snap.Failed, "; "))
 	}
-	if why := snap.Uses(path); len(why) > 0 {
+	if why := append(neededBy(p), snap.Uses(path)...); len(why) > 0 {
 		return false, fmt.Errorf("it is in use: %s", strings.Join(why, "; "))
 	}
 	plan, err := s.Plan(path)
@@ -171,6 +180,9 @@ func bury(s *grave.Store, p *scan.Project, path, cause string) (bool, error) {
 	}
 	for _, w := range snap.Warned {
 		fmt.Printf("  %s %s\n", red("!"), w)
+	}
+	if time.Since(plan.RecentAt) < scan.DeadAfter {
+		fmt.Printf("  %s something still writes here: %s changed on %s\n", red("!"), clean(plan.Recent), plan.RecentAt.Format("2 Jan 2006"))
 	}
 	if p != nil && p.Stashes > 0 {
 		fmt.Printf("  it has %d stashes (kept)\n", p.Stashes)
@@ -244,7 +256,7 @@ func why(s *grave.Store, path string) error {
 		}
 		fmt.Printf("  %s is %s\n  owner: %s\n  last activity: %s, by %s\n  stack: %s\n", bold(clean(p.Name)), verdict,
 			p.Kind, p.Died.Format("2 Jan 2006"), clean(p.Evidence), strings.Join(p.Stack, ", "))
-		for _, u := range inuse.Take().Uses(abs) {
+		for _, u := range append(neededBy(p), inuse.Take().Uses(abs)...) {
 			fmt.Printf("  in use: %s\n", clean(u))
 		}
 		return nil
@@ -263,16 +275,28 @@ func shareCmd(s *grave.Store, args []string) error {
 	fs := flag.NewFlagSet("share", flag.ContinueOnError)
 	hide := fs.Bool("hide-names", false, "no names or commit messages")
 	upload := fs.Bool("upload", false, "upload to imgbb")
-	out := fs.String("o", "graveyard.png", "output file")
+	out := fs.String("o", "", "output file")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if _, err := os.Stat(*out); err == nil && *out != "graveyard.png" {
+	for i := 2; *out == ""; i++ { // never overwrite an earlier picture
+		name := "graveyard.png"
+		if i > 2 {
+			name = fmt.Sprintf("graveyard-%d.png", i-1)
+		}
+		if _, err := os.Lstat(name); err != nil {
+			*out = name
+		}
+	}
+	if _, err := os.Lstat(*out); err == nil {
 		return fmt.Errorf("%s already exists", *out)
 	}
 	c := survey(doScan(), s.Spared())
 	var stones []share.Stone
-	for i, p := range c.yours {
+	// The projects you worked on most stand at the front.
+	mine := append([]*scan.Project{}, c.yours...)
+	sort.SliceStable(mine, func(i, j int) bool { return mine[i].Commits > mine[j].Commits })
+	for i, p := range mine {
 		st := share.Stone{Name: clean(p.Name), Dates: dates(p), Words: clean(p.LastWords), Cause: clean(p.Cause),
 			Stack: strings.Join(p.Stack, " · ")}
 		if *hide {
@@ -287,7 +311,7 @@ func shareCmd(s *grave.Store, args []string) error {
 		return fmt.Errorf("no graves of yours to draw")
 	}
 	sum := fmt.Sprintf("%d graves. %s of regret.", len(c.yours), size(total(c.yours)))
-	if err := share.PNG(*out, stones, len(stones), sum); err != nil {
+	if err := share.PNG(*out, stones, sum); err != nil {
 		return err
 	}
 	fmt.Println("  Saved " + *out)
@@ -330,11 +354,8 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	for _, g := range s.List() {
-		if g.State == "deleting" {
-			fmt.Printf("  %s burial of %s was interrupted. The verified archive is safe.\n  Check %s and %s.graveyard-doomed\n",
-				red("!"), clean(g.Name), clean(g.Path), clean(g.Path))
-		}
+	for _, n := range s.Recover() {
+		fmt.Printf("  %s %s\n", red("!"), clean(n))
 	}
 	need := func() (string, error) {
 		if len(args) != 1 {
@@ -360,6 +381,13 @@ func run(args []string) error {
 					fmt.Printf("    %s  %s\n", clean(p.Path), grey(p.Died.Format("2 Jan 2006")+" · "+strings.Join(p.Stack, ", ")))
 				}
 			}
+		}
+		return nil
+	case "stats":
+		banner()
+		fmt.Println()
+		for _, l := range stats(survey(doScan(), s.Spared()).yours) {
+			fmt.Println("  " + l)
 		}
 		return nil
 	case "share", "--share":

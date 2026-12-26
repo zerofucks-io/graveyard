@@ -55,6 +55,20 @@ func Open() (*Store, error) {
 	return &Store{dir}, os.MkdirAll(dir, 0o700)
 }
 
+// lock keeps two graveyards from burying, raising or recovering at once. The
+// OS drops it if the process dies, so a crash never leaves it stuck.
+func (s *Store) lock() (unlock func(), err error) {
+	f, err := os.OpenFile(filepath.Join(s.Dir, "lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := lockFile(f); err != nil {
+		f.Close()
+		return nil, errors.New("another graveyard is at work; try again when it has finished")
+	}
+	return func() { f.Close() }, nil
+}
+
 func (s *Store) archive(id string) string { return filepath.Join(s.Dir, id+".tar.gz") }
 func (s *Store) record(id string) string  { return filepath.Join(s.Dir, id+".json") }
 

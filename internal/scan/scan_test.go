@@ -56,6 +56,11 @@ func TestOnlyRealProjectsAreFound(t *testing.T) {
 	f.Write(t, at("myenv", "lib", "setup.py"), "")
 	f.Write(t, at("web", "node_modules", "dep", "package.json"), "{}")
 	f.Write(t, at("snap", "app", "package.json"), "{}")
+	f.Write(t, at("tools", "sdk", "platform-tools", "adb"), "")
+	f.Write(t, at("tools", "sdk", "ndk", "gdbrunner", "pyproject.toml"), "")
+	f.Write(t, at("tools", "announced", "lib", "package.json"), "{}")
+	t.Setenv("SOMETOOL_HOME", at("tools", "announced"))
+	f.Write(t, at("tools", "cmake", "share", "Modules", "CMakeLists.txt"), "")
 	f.Write(t, at("package.json"), "{}") // a stray manifest must not swallow home
 
 	before := snapshot(home)
@@ -115,5 +120,18 @@ func TestHostileRepoConfigRunsNothing(t *testing.T) {
 	scan.Run(scan.Options{Roots: []string{home}})
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("scanning executed a command from the repository's config")
+	}
+}
+
+func TestNeighboursKeepAProjectAlive(t *testing.T) {
+	home := f.Home(t)
+	f.Repo(t, filepath.Join(home, "lib"), f.Me, "a", f.Old)
+	f.Repo(t, filepath.Join(home, "lib-old"), f.Me, "b", f.Old)
+	f.Repo(t, filepath.Join(home, "app"), f.Me, "c", time.Now())
+	f.Write(t, filepath.Join(home, "app", "go.mod"), "module app\n\nreplace example.test/lib => ../lib\n")
+	for _, p := range scan.Run(scan.Options{Roots: []string{home}}).Projects {
+		if want := p.Name == "lib"; want != (len(p.NeededBy) > 0) {
+			t.Errorf("%s needed by %v", p.Name, p.NeededBy)
+		}
 	}
 }

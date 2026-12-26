@@ -178,3 +178,93 @@ func TestDamagedOrHostileArchive(t *testing.T) {
 		}
 	}
 }
+
+// A panic at each point stands in for a crash or power cut.
+func TestCrashRecovery(t *testing.T) {
+	crash := func(s *Store, p *Plan) {
+		defer func() { _ = recover() }()
+		_, _ = s.Bury(p, "")
+	}
+	reset := func() { testHook, crashHook = func() {}, func() {} }
+	for name, arm := range map[string]func(dir string){
+		"before the move": func(string) { testHook = func() { panic("cut") } },
+		"after the move":  func(string) { crashHook = func() { panic("cut") } },
+		"halfway through deleting": func(dir string) {
+			crashHook = func() { os.Remove(filepath.Join(dir+doomed, "main.go")); panic("cut") }
+		},
+		"after deleting": func(dir string) {
+			crashHook = func() { _ = remove(dir + doomed); panic("cut") }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _, dir := setup(t)
+			defer reset()
+			plan, err := s.Plan(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			arm(dir)
+			crash(s, plan)
+			reset()
+			if notes := s.Recover(); len(notes) != 1 {
+				t.Errorf("notes: %v", notes)
+			}
+			if left := s.List(); len(left) == 1 { // finished: bring it back
+				if err := s.Raise(left[0]); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if read(t, filepath.Join(dir, ".env")) != "KEY=fake" || read(t, filepath.Join(dir, "main.go")) != "package main // uncommitted\n" {
+				t.Error("work was lost")
+			}
+			if _, err := os.Lstat(dir + doomed); err == nil {
+				t.Error("leftover folder")
+			}
+		})
+	}
+}
+
+func TestRecoveryNeverDeletesNewWork(t *testing.T) {
+	s, _, dir := setup(t)
+	plan, err := s.Plan(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	crashHook = func() { f.Write(t, filepath.Join(dir+doomed, "new.txt"), "new"); panic("cut") }
+	func() {
+		defer func() { _ = recover() }()
+		_, _ = s.Bury(plan, "")
+	}()
+	crashHook = func() {}
+	s.Recover()
+	if read(t, filepath.Join(dir+doomed, "new.txt")) != "new" || len(s.List()) != 1 {
+		t.Error("recovery threw something away")
+	}
+}
+
+func TestSecondGraveyardStaysOutOfTheWay(t *testing.T) {
+	s, _, dir := setup(t)
+	plan, err := s.Plan(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := &Store{s.Dir}
+	ran := false
+	testHook = func() { // the record says "deleting", as after a crash
+		ran = true
+		if notes := other.Recover(); len(notes) != 0 {
+			t.Errorf("recovered a burial that was still running: %v", notes)
+		}
+		if _, err := other.Bury(plan, ""); err == nil {
+			t.Error("two burials ran at once")
+		}
+	}
+	defer func() { testHook = func() {} }()
+	g, err := s.Bury(plan, "")
+	if err != nil || !ran {
+		t.Fatal(ran, err)
+	}
+	if err := s.Raise(g); err != nil {
+		t.Fatal(err)
+	}
+}

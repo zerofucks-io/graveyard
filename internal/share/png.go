@@ -2,125 +2,377 @@
 package share
 
 import (
+	"errors"
 	"fmt"
-	"image"
-	"image/color"
-	"image/draw"
+	"hash/fnv"
 	"image/png"
+	"math"
+	"math/rand"
 	"os"
 	"strings"
-
-	"golang.org/x/image/font"
-	"golang.org/x/image/font/gofont/gomono"
-	"golang.org/x/image/font/gofont/gomonobold"
-	"golang.org/x/image/font/opentype"
-	"golang.org/x/image/math/fixed"
 )
 
 // Stone is what one tombstone says.
 type Stone struct{ Name, Dates, Words, Cause, Stack string }
 
 const (
-	maxCols, maxStones = 4, 24
-	stoneW, stoneH     = 300, 320
-	gap, top, bottom   = 30, 190, 110
+	width, height = 1920, 1200
+	horizon       = 640.0
+	maxFront      = 5  // full inscriptions
+	maxBack       = 8  // name and dates
+	maxFar        = 40 // outlines on the hill
 )
 
 var (
-	sky   = color.RGBA{13, 15, 24, 255}
-	rock  = color.RGBA{112, 118, 132, 255}
-	face  = color.RGBA{86, 92, 106, 255}
-	grass = color.RGBA{38, 66, 45, 255}
-	white = color.RGBA{238, 240, 245, 255}
-	dim   = color.RGBA{178, 184, 198, 255}
-	acid  = color.RGBA{166, 255, 77, 255}
+	moonAt    = pt{1500, 235}
+	moonlight = rgb{0.86, 0.89, 0.92}
+	bone      = rgb{0.84, 0.82, 0.76}
+	fogColour = rgb{0.30, 0.345, 0.40}
+	black     = rgb{0.018, 0.022, 0.030}
 )
 
-func newFace(ttf []byte, size float64) (font.Face, error) {
-	f, err := opentype.Parse(ttf)
-	if err != nil {
-		return nil, err
-	}
-	return opentype.NewFace(f, &opentype.FaceOptions{Size: size, DPI: 72})
+func drawSky(c *canvas) {
+	c.each(0, 0, width, height, func(x, y int) {
+		fx, fy := float64(x), float64(y)
+		base := rgb{0.022, 0.030, 0.048}.mix(rgb{0.185, 0.220, 0.270}, math.Pow(clamp(fy/horizon, 0, 1), 1.7))
+		d := math.Hypot(fx-moonAt.x, fy-moonAt.y)
+		cloud := smooth(0.46, 0.80, fbm(fx/420, fy/120, 6, 11))
+		col := base
+		if s := hash(x, y, 5); s > 0.99975 && fy < 460 {
+			col = col.mix(moonlight, (s-0.99975)*4000*0.6*(1-cloud))
+		}
+		glow := 0.55*math.Exp(-d/95) + 0.26*math.Exp(-d/420)
+		col = col.mix(rgb{0.62, 0.68, 0.74}, glow)
+		if d < 64 {
+			face := 0.80 + 0.30*(fbm(fx/26, fy/26, 5, 40)-0.35)
+			limb := 1 - 0.22*math.Pow(d/64, 4)
+			col = col.mix(moonlight.mul(face*limb*1.08), clamp(64-d, 0, 1))
+		}
+		lit := rgb{0.10, 0.12, 0.15}.mix(rgb{0.50, 0.55, 0.60}, 0.85*math.Exp(-d/260))
+		c.px[y*c.w+x] = col.mix(lit, cloud*0.62)
+	})
 }
 
-// center writes s centred on x, shortening it to fit max pixels.
-func center(img *image.RGBA, f font.Face, c color.Color, x, y, max int, s string) {
-	r := []rune(s)
-	for len(r) > 1 && font.MeasureString(f, s).Ceil() > max {
-		r = r[:len(r)-1]
-		s = strings.TrimSpace(string(r)) + "…"
-	}
-	d := &font.Drawer{Dst: img, Src: image.NewUniform(c), Face: f}
-	d.Dot = fixed.P(x-d.MeasureString(s).Ceil()/2, y)
-	d.DrawString(s)
-}
-
-func stone(img *image.RGBA, x, y, inset int, c color.RGBA) {
-	w, h := stoneW-2*inset, stoneH-2*inset
-	r := w / 2
-	for dy := 0; dy < h; dy++ {
-		for dx := 0; dx < w; dx++ {
-			if dy < r && (dx-r)*(dx-r)+(dy-r)*(dy-r) > r*r {
-				continue
+func drawHills(c *canvas) {
+	for i, h := range []struct{ y, amp, scale, shade float64 }{{560, 90, 420, 0.62}, {610, 60, 260, 0.36}} {
+		col := black.mix(fogColour, h.shade)
+		for x := 0; x < c.w; x++ {
+			fx := float64(x)
+			top := h.y - h.amp*(fbm(fx/h.scale, 3, 4, 70+i)-0.4)
+			top -= 16 * fbm(fx/9, 8, 3, 80+i) // a ragged tree line
+			for y := int(top); y < c.h; y++ {
+				c.blend(x, y, col.mix(fogColour, 0.5*smooth(top, horizon+60, float64(y))), clamp(float64(y)-top+1, 0, 1))
 			}
-			img.Set(x+inset+dx, y+inset+dy, c)
 		}
 	}
 }
 
-// PNG writes a picture of the graves to path.
-func PNG(path string, stones []Stone, total int, summary string) error {
-	shown := min(len(stones), maxStones)
-	cols := min(maxCols, max(2, shown))
-	rows := max(1, (shown+cols-1)/cols)
-	width := cols*stoneW + (cols+1)*gap
-	height := top + rows*(stoneH+gap) + bottom
-	img := image.NewRGBA(image.Rect(0, 0, width, height))
-	draw.Draw(img, img.Bounds(), image.NewUniform(sky), image.Point{}, draw.Src)
+// ridge is the top of the near hill.
+func ridge(x float64) float64 {
+	return horizon - 34*math.Sin(x/width*math.Pi) + 14*fbm(x/160, 1, 3, 90)
+}
 
-	var faces []font.Face
-	for _, spec := range []struct {
-		ttf  []byte
-		size float64
-	}{{gomonobold.TTF, 72}, {gomono.TTF, 24}, {gomonobold.TTF, 26}, {gomono.TTF, 17}} {
-		f, err := newFace(spec.ttf, spec.size)
-		if err != nil {
-			return err
+func drawGround(c *canvas) {
+	for x := 0; x < c.w; x++ {
+		fx := float64(x)
+		top := ridge(fx)
+		for y := int(top); y < c.h; y++ {
+			fy := float64(y)
+			depth := math.Max(0, (fy-top)/(float64(c.h)-top))
+			n := fbm(fx/(6+50*depth), fy/(2+9*depth), 5, 100)
+			col := rgb{0.105, 0.125, 0.130}.mix(rgb{0.030, 0.037, 0.040}, math.Sqrt(depth)).mul(0.45 + 1.1*n)
+			sheen := math.Exp(-math.Abs(fx-moonAt.x)/520) * math.Exp(-depth*3.2)
+			c.blend(x, y, col.mix(rgb{0.42, 0.47, 0.50}, 0.34*sheen*n), clamp(fy-top+1, 0, 1))
 		}
-		faces = append(faces, f)
 	}
-	title, sub, name, small := faces[0], faces[1], faces[2], faces[3]
-	center(img, title, white, width/2, 95, width, "GRAVEYARD")
-	center(img, sub, acid, width/2, 140, width, "Built with ZeroFucks")
-	for i := 0; i < shown; i++ {
-		s := stones[i]
-		x, y := gap+(i%cols)*(stoneW+gap), top+(i/cols)*(stoneH+gap)
-		stone(img, x, y, 0, rock)
-		stone(img, x, y, 8, face)
-		mid, fit := x+stoneW/2, stoneW-36
-		center(img, name, white, mid, y+100, fit, "R.I.P.")
-		center(img, name, white, mid, y+145, fit, s.Name)
-		center(img, small, dim, mid, y+180, fit, s.Dates)
-		center(img, small, acid, mid, y+210, fit, s.Stack)
-		if s.Words != "" {
-			center(img, small, white, mid, y+248, fit, `"`+s.Words+`"`)
-		}
-		center(img, small, dim, mid, y+285, fit, s.Cause)
-		draw.Draw(img, image.Rect(x-10, y+stoneH, x+stoneW+10, y+stoneH+10), image.NewUniform(grass), image.Point{}, draw.Src)
-	}
-	if total > shown {
-		summary = fmt.Sprintf("+ %d more · %s", total-shown, summary)
-	}
-	center(img, sub, white, width/2, height-45, width-40, summary)
+}
 
-	f, err := os.Create(path)
+func drawFog(c *canvas, y, spread, strength float64, seed int) {
+	c.each(0, y-3*spread, float64(c.w), y+3*spread, func(px, py int) {
+		fx, fy := float64(px), float64(py)
+		band := math.Exp(-(fy - y) * (fy - y) / (2 * spread * spread))
+		c.blend(px, py, fogColour, strength*band*smooth(0.28, 0.78, fbm(fx/330, fy/85, 5, seed)))
+	})
+}
+
+// branch grows a bare tree, splitting until the twigs run out.
+func branch(c *canvas, r *rand.Rand, a pt, angle, length, w float64, col rgb) {
+	if w < 0.35 || length < 5 {
+		return
+	}
+	for i := 0; i < 4; i++ { // a few kinks make it look grown, not drawn
+		angle += (r.Float64() - 0.5) * 0.30
+		b := pt{a.x + math.Cos(angle)*length/4, a.y + math.Sin(angle)*length/4}
+		c.line(a, b, w, w*0.93, col, 1)
+		a, w = b, w*0.93
+		if w < 9 && r.Float64() < 0.34 {
+			side := 0.5 + r.Float64()*0.6
+			if r.Intn(2) == 0 {
+				side = -side
+			}
+			branch(c, r, a, angle+side, length*0.55, w*0.45, col)
+		}
+	}
+	spread := 0.24 + r.Float64()*0.30
+	branch(c, r, a, angle-spread, length*(0.70+r.Float64()*0.16), w*0.70, col)
+	branch(c, r, a, angle+spread*0.9, length*(0.66+r.Float64()*0.18), w*0.64, col)
+}
+
+func arc(cx, cy, rx, ry, from, to float64) []pt {
+	var out []pt
+	for i := 0; i <= 28; i++ {
+		a := (from + (to-from)*float64(i)/28) * math.Pi / 180
+		out = append(out, pt{cx + rx*math.Cos(a), cy - ry*math.Sin(a)})
+	}
+	return out
+}
+
+// outline returns one of five headstone shapes, w wide and h tall, from (0,0).
+func outline(kind int, w, h float64) []pt {
+	var top []pt
+	switch kind {
+	case 0: // round
+		top = arc(w/2, w*0.40, w/2, w*0.40, 180, 0)
+	case 1: // gothic point
+		top = append(arc(w, w*0.62, w, w*0.72, 180, 120), arc(0, w*0.62, w, w*0.72, 60, 0)...)
+	case 2: // shouldered
+		top = append([]pt{{0, w * 0.27}, {w * 0.13, w * 0.27}}, arc(w/2, w*0.27, w*0.37, w*0.27, 180, 0)...)
+		top = append(top, pt{w * 0.87, w * 0.27}, pt{w, w * 0.27})
+	case 3: // flat, with cut corners
+		top = []pt{{0, w * 0.20}, {w * 0.13, w * 0.09}, {w * 0.87, w * 0.09}, {w, w * 0.20}}
+	default: // shallow curve
+		top = arc(w/2, w*0.24, w/2, w*0.17, 180, 0)
+	}
+	return append(top, pt{w, h}, pt{0, h})
+}
+
+func seedOf(s string) int {
+	h := fnv.New32a()
+	h.Write([]byte(s))
+	return int(h.Sum32() % 100000)
+}
+
+// drawStone stands a textured stone with its base centred on (cx, base).
+// haze fades it into the distance.
+func drawStone(c *canvas, cx, base, w, h float64, kind, seed int, haze float64) {
+	lean := (hash(seed, 1, 3) - 0.5) * 0.030
+	poly := outline(kind, w, h)
+	for i, p := range poly {
+		dy := p.y - h
+		poly[i] = pt{cx - w/2 + p.x - dy*lean, base + dy}
+	}
+	thick := w * 0.075
+	scale := w / 300
+
+	// Shadow on the grass, away from the moon.
+	c.each(cx-w*1.15, base-h*0.07, cx+w*0.75, base+h*0.13, func(x, y int) {
+		dx, dy := (float64(x)-cx+w*0.17)/(w*0.80), (float64(y)-base-h*0.02)/(h*0.085)
+		c.blend(x, y, black, 0.80*(1-haze)*smooth(1, 0.25, math.Hypot(dx, dy)))
+	})
+	// The side of the slab.
+	for k := thick; k > 0; k -= 2 {
+		c.each(cx-w/2-thick-8, base-h-10, cx+w/2+8, base, func(x, y int) {
+			p := pt{float64(x) + k, float64(y) + k*0.10}
+			if p.x > cx-w/2+w*0.6 { // only the left side can show
+				return
+			}
+			d, _ := edge(poly, p)
+			c.blend(x, y, rgb{0.085, 0.098, 0.115}.mul(0.55+0.8*fbm(float64(x)/14, float64(y)/30, 4, seed)).mix(fogColour, haze), clamp(d+0.5, 0, 1))
+		})
+	}
+	bevel := math.Max(2.2, w*0.030)
+	c.each(cx-w/2-10, base-h-10, cx+w/2+10, base, func(x, y int) {
+		fx, fy := float64(x), float64(y)
+		d, n := edge(poly, pt{fx, fy})
+		if d <= -0.5 {
+			return
+		}
+		u, v := (fx-cx)/scale, (fy-base)/scale
+		grain := fbm(u/38, v/38, 6, seed)
+		fine := fbm(u/3.2, v/3.2, 2, seed+50)
+		streak := fbm(u/11, v/150, 4, seed+90) // rain marks
+		light := 0.90 + 0.46*(grain-0.5) + 0.18*(fine-0.5) + 0.26*(streak-0.5)
+		light += 0.13 * (fx - cx) / (w / 2)                               // the moon is to the right
+		light *= 1 - 0.42*smooth(-h*0.20, 0, fy-base)                     // damp near the soil
+		light *= 1 - 0.16*smooth(0.55, 1, (base-fy)/h)                    // the top curves away
+		light += 0.62 * (n.x*0.62 - n.y*0.78) * (1 - smooth(0, bevel, d)) // bevelled edge
+		if pit := noise(u/2.1, v/2.1, seed+7); pit > 0.93 {
+			light *= 0.80
+		}
+		col := rgb{0.610, 0.635, 0.650}.mul(clamp(light, 0.06, 1.35))
+		lichen := smooth(0.60, 0.74, fbm(u/30, v/30, 5, seed+200)) * (0.25 + 0.75*smooth(-h*0.6, 0, fy-base))
+		col = col.mix(rgb{0.235, 0.265, 0.205}.mul(0.6+0.8*fine), 0.55*lichen)
+		c.blend(x, y, col.mix(fogColour, haze), clamp(d+0.5, 0, 1))
+	})
+}
+
+func grass(c *canvas, r *rand.Rand, cx, base, spread, size float64, count int, haze float64) {
+	for i := 0; i < count; i++ {
+		x := cx + (r.Float64()*2-1)*spread
+		y := base + r.Float64()*size*0.45
+		l := size * (0.35 + 0.75*r.Float64())
+		tip := pt{x + (r.Float64()-0.42)*l*0.9, y - l}
+		mid := pt{x + (tip.x-x)*0.35, y - l*0.6}
+		col := rgb{0.040, 0.050, 0.050}.mix(rgb{0.25, 0.29, 0.29}, math.Pow(r.Float64(), 3)).mix(fogColour, haze)
+		w := size / 26
+		c.line(pt{x, y}, mid, w, w*0.7, col, 0.95)
+		c.line(mid, tip, w*0.7, 0.25, col, 0.95)
+	}
+}
+
+// inscribe carves the full text into a front-row stone.
+func inscribe(c *canvas, f *fonts, s Stone, cx, base, w, h float64) {
+	k := w / 300
+	room := w * 0.80
+	type row struct {
+		st    style
+		text  string
+		after float64
+		depth float64
+	}
+	var rows []row
+	name := style{f.caps, 36 * k, 0.4 * k}
+	var lines []string
+fit: // one line if it can be, then two, shrinking before cutting a name short
+	for n, sizes := range [][]float64{{36, 32, 28}, {34, 28, 24, 20}} {
+		for _, size := range sizes {
+			name.size = size * k
+			lines = name.lines(s.Name, room, n+1)
+			if !strings.HasSuffix(lines[len(lines)-1], "…") {
+				break fit
+			}
+		}
+	}
+	for _, l := range lines {
+		rows = append(rows, row{name, l, name.size * 1.12, 0.93})
+	}
+	dates := style{f.text, 26 * k, 1.0 * k}
+	rows = append(rows, row{dates, strings.ReplaceAll(s.Dates, " - ", " – "), 48 * k, 0.95})
+	if s.Words != "" {
+		words := style{f.italic, 28 * k, 0}
+		quote := words.lines("“"+s.Words+"”", room, 3)
+		for i, l := range quote {
+			after := 30 * k
+			if i == len(quote)-1 {
+				after = 42 * k
+			}
+			rows = append(rows, row{words, l, after, 0.95})
+		}
+	}
+	cause := style{f.text, 24 * k, 0.2 * k}
+	for _, l := range cause.lines(s.Cause, room, 2) {
+		rows = append(rows, row{cause, l, 28 * k, 0.93})
+	}
+	stack := style{f.caps, 18 * k, 1.2 * k}
+	total := 0.0
+	for _, r := range rows {
+		total += r.after
+	}
+	y := base - h*0.54 - total/2 + name.size
+	for i, r := range rows {
+		c.carve(r.st, r.st.cut(r.text, room), cx, y, r.depth)
+		if i == len(lines) { // a carved rule under the dates
+			for x := cx - 34*k; x < cx+34*k; x++ {
+				a := smooth(34*k, 8*k, math.Abs(x-cx))
+				c.blend(int(x), int(y+17*k), black, 0.85*a)
+				c.blend(int(x), int(y+17*k)+1, moonlight, 0.30*a)
+			}
+		}
+		y += r.after
+	}
+	if s.Stack != "" {
+		c.carve(stack, stack.cut(s.Stack, room), cx, base-h*0.145, 0.93)
+	}
+}
+
+// PNG writes a picture of the graves to path, which must not exist yet.
+func PNG(path string, stones []Stone, summary string) error {
+	f, err := loadFonts()
 	if err != nil {
 		return err
 	}
-	if err := png.Encode(f, img); err != nil {
-		f.Close()
+	c := newCanvas(width, height)
+	r := rand.New(rand.NewSource(7))
+	drawSky(c)
+	drawHills(c)
+	branch(c, r, pt{1800, horizon + 30}, -math.Pi/2-0.05, 105, 8, black.mix(fogColour, 0.42))
+	drawFog(c, 590, 40, 0.75, 21)
+	drawGround(c)
+
+	front := stones[:min(len(stones), maxFront)]
+	rest := stones[len(front):]
+	back := rest[:min(len(rest), maxBack)]
+	far := rest[len(back):]
+	drawn := far[:min(len(far), maxFar)]
+
+	for i, s := range drawn {
+		seed := seedOf(s.Name)
+		x := 330 + (float64(i)+0.3+0.4*hash(seed, 2, 2))*1260/float64(len(drawn))
+		drawStone(c, x, ridge(x)+7+5*hash(seed, 3, 3), 30, 42+9*hash(seed, 4, 4), seed%5, seed, 0.34)
+	}
+	drawFog(c, 640, 22, 0.45, 31)
+	branch(c, r, pt{120, 860}, -math.Pi/2+0.10, 215, 24, black)
+	grass(c, r, 120, 868, 74, 40, 110, 0)
+	for i, s := range back {
+		seed := seedOf(s.Name)
+		pitch := 1500 / float64(len(back))
+		x := 960 + (float64(i)-float64(len(back)-1)/2)*math.Min(pitch, 230)
+		base := 738 + 8*hash(seed, 5, 5)
+		h := 118 + 8*hash(seed, 6, 6)
+		drawStone(c, x, base, 134, h, seed%5, seed, 0.20)
+		name := style{f.caps, 16, 0.3}
+		lines := name.lines(s.Name, 116, 2)
+		for j, l := range lines {
+			c.carve(name, l, x, base-h*0.60+float64(j)*18, 0.90)
+		}
+		years := style{f.text, 15, 0.4}
+		c.carve(years, years.cut(strings.ReplaceAll(s.Dates, " - ", " – "), 122), x, base-h*0.60+float64(len(lines))*18+4, 0.88)
+		grass(c, r, x, base, 84, 17, 70, 0.15)
+	}
+	drawFog(c, 742, 26, 0.42, 41)
+	n := float64(max(1, len(front)))
+	w := math.Min(330, (1700-(n-1)*46)/n)
+	if len(back) > 0 {
+		w = 276 // leave the row behind in view
+	}
+	for i, s := range front {
+		seed := seedOf(s.Name)
+		x := 960 + (float64(i)-(n-1)/2)*math.Min(w+46+60*(5-n)/4, 440)
+		base := 1078 + 14*hash(seed, 7, 7)
+		h := w*1.30 + 18*hash(seed, 8, 8)
+		if len(back) == 0 {
+			h += 26
+		}
+		drawStone(c, x, base, w, h, (seedOf(front[0].Name)+i)%5, seed, 0)
+		inscribe(c, f, s, x, base, w, h)
+		grass(c, r, x, base, w*0.60, 40, 260, 0)
+	}
+	drawFog(c, 1085, 34, 0.30, 51)
+	grass(c, r, 960, height+6, 980, 60, 900, 0)
+
+	c.write(style{f.caps, 92, 26}, "GRAVEYARD", 960, 178, bone, 0.96)
+	c.write(style{f.italic, 36, 1.2}, "Built with ZeroFucks", 960, 236, bone, 0.80)
+	if hidden := len(far) - len(drawn); hidden > 0 {
+		summary = fmt.Sprintf("%s  ·  %d more beyond the hill", summary, hidden)
+	}
+	foot := style{f.text, 27, 2.2}
+	for _, o := range []float64{-2, 0, 2} {
+		c.write(foot, foot.cut(summary, 1700), 960+o, 1168, black, 0.7)
+	}
+	c.write(foot, foot.cut(summary, 1700), 960, 1167, bone, 0.92)
+
+	for y := 0; y < c.h; y++ { // vignette and film grain
+		for x := 0; x < c.w; x++ {
+			dx, dy := float64(x)/width*2-1, float64(y)/height*2-1
+			p := &c.px[y*c.w+x]
+			g := (hash(x, y, 999) - 0.5) * 0.020
+			v := 1 - 0.42*smooth(0.75, 1.75, dx*dx+dy*dy)
+			*p = rgb{p.r*v + g, p.g*v + g, p.b*v + g}
+		}
+	}
+	out, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
 		return err
 	}
-	return f.Close()
+	return errors.Join(png.Encode(out, c.image()), out.Close())
 }

@@ -29,6 +29,7 @@ type repoInfo struct {
 	unknown     bool // state could not be read safely
 	remote      bool
 	stashes     int
+	stashed     time.Time
 }
 
 func readRepo(dir string) repoInfo {
@@ -37,7 +38,7 @@ func readRepo(dir string) repoInfo {
 		return r
 	}
 	r.ok = true
-	log, _ := Git(dir, "log", "--all", "--format=%ct%x09%ae%x09%s")
+	log, _ := Git(dir, "log", "--exclude=refs/stash", "--all", "--format=%ct%x09%ae%x09%s")
 	for _, line := range strings.Split(strings.TrimSpace(log), "\n") {
 		f := strings.SplitN(line, "\t", 3)
 		if len(f) != 3 {
@@ -71,8 +72,13 @@ func readRepo(dir string) repoInfo {
 	}
 	rem, _ := Git(dir, "remote")
 	r.remote = strings.TrimSpace(rem) != ""
-	st, _ := Git(dir, "stash", "list")
-	r.stashes = strings.Count(st, "\n")
+	st, _ := Git(dir, "stash", "list", "--format=%ct")
+	for _, line := range strings.Fields(st) {
+		r.stashes++
+		if sec, err := strconv.ParseInt(line, 10, 64); err == nil && time.Unix(sec, 0).After(r.stashed) {
+			r.stashed = time.Unix(sec, 0)
+		}
+	}
 	return r
 }
 

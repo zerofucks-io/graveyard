@@ -36,6 +36,11 @@ func (s *Store) Find(what string) (*Grave, error) {
 
 // Raise restores a grave to where it was. It never overwrites anything.
 func (s *Store) Raise(g *Grave) error {
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if _, err := os.Lstat(g.Path); err == nil {
 		return fmt.Errorf("%s already exists, so nothing was restored", g.Path)
 	}

@@ -22,6 +22,9 @@ const doomed = ".graveyard-doomed"
 // testHook lets tests change files between archiving and deleting.
 var testHook = func() {}
 
+// crashHook lets tests stop just before the delete.
+var crashHook = func() {}
+
 func (s *Store) write(path string, root string, entries []Entry) (err error) {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -176,6 +179,11 @@ func newID(dir string, now time.Time) string {
 
 // Bury archives the planned folder, verifies the archive, and only then deletes.
 func (s *Store) Bury(p *Plan, cause string) (*Grave, error) {
+	unlock, err := s.lock()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	if err := s.protected(p.Path); err != nil {
 		return nil, err
 	}
@@ -186,7 +194,7 @@ func (s *Store) Bury(p *Plan, cause string) (*Grave, error) {
 		Cause: cause, Bytes: p.Freed, Left: p.Left, Packages: p.Packages, Entries: p.Entries, State: "deleting"}
 	final := s.archive(g.ID)
 	partial := final + ".partial"
-	err := s.write(partial, p.Path, p.Entries)
+	err = s.write(partial, p.Path, p.Entries)
 	if err == nil {
 		err = verify(partial, p.Entries)
 	}
@@ -209,6 +217,10 @@ func (s *Store) Bury(p *Plan, cause string) (*Grave, error) {
 	if err := s.save(g); err != nil {
 		return abort(err)
 	}
+	// Both must be on disk for good before the original is touched.
+	if err := syncDir(s.Dir); err != nil {
+		return abort(err)
+	}
 	testHook()
 	aside := p.Path + doomed
 	if _, err := os.Lstat(aside); err == nil {
@@ -223,6 +235,7 @@ func (s *Store) Bury(p *Plan, cause string) (*Grave, error) {
 		}
 		return abort(err)
 	}
+	crashHook()
 	if err := remove(aside); err != nil {
 		return nil, fmt.Errorf("the archive is safe, but part of the folder is left at %s: %w", aside, err)
 	}
