@@ -20,11 +20,12 @@ type Epitaph struct {
 	Stack     []string  `json:"stack,omitempty"`
 	LastWords string    `json:"last_words,omitempty"`
 	Commits   int       `json:"commits,omitempty"`
+	LeftFor   string    `json:"left_for,omitempty"`
 }
 
 // EpitaphOf copies a project's tombstone.
 func EpitaphOf(p *scan.Project) *Epitaph {
-	return &Epitaph{Kind: p.Kind, Born: p.Born, Died: p.Died, Stack: p.Stack, LastWords: p.LastWords, Commits: p.Commits}
+	return &Epitaph{Kind: p.Kind, Born: p.Born, Died: p.Died, Stack: p.Stack, LastWords: p.LastWords, Commits: p.Commits, LeftFor: p.LeftFor}
 }
 
 var errFound = errors.New("found")
@@ -75,12 +76,22 @@ func (s *Store) Read(g *Grave) *Epitaph {
 	return e
 }
 
-// fromLog reads lines like "<old> <new> Name <mail> 1700000000 +0100\tcommit: message".
-// Only commits made in this very folder are in it, so any at all means it was yours.
+// fromLog fills in what git's own log tells. Only commits made in this very
+// folder are in it, so any at all means the project was yours.
 func (e *Epitaph) fromLog(r io.Reader) {
+	log := commitsIn(r)
+	if len(log) == 0 {
+		return
+	}
+	last := log[len(log)-1]
+	e.Kind, e.Commits, e.LastWords = scan.Yours, len(log), last.Subject
+	e.Born, e.Died = log[0].When, last.When
+}
+
+// commitsIn reads lines like "<old> <new> Name <mail> 1700000000 +0100\tcommit: message".
+func commitsIn(r io.Reader) (out []scan.Commit) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(nil, 1<<20)
-	var first, last time.Time
 	for sc.Scan() {
 		who, what, ok := strings.Cut(sc.Text(), "\t")
 		f := strings.Fields(who)
@@ -88,22 +99,16 @@ func (e *Epitaph) fromLog(r io.Reader) {
 			continue
 		}
 		sec, err := strconv.ParseInt(f[len(f)-2], 10, 64)
-		if err != nil {
-			continue
-		}
-		if first.IsZero() {
-			first = time.Unix(sec, 0)
-		}
 		action, message, _ := strings.Cut(what, ": ")
-		if action != "commit" && !strings.HasPrefix(action, "commit (") {
+		if err != nil || action != "commit" && !strings.HasPrefix(action, "commit (") {
 			continue
 		}
-		if action != "commit (amend)" {
-			e.Commits++
+		c := scan.Commit{When: time.Unix(sec, 0), Subject: message}
+		if action == "commit (amend)" && len(out) > 0 {
+			out[len(out)-1] = c
+		} else {
+			out = append(out, c)
 		}
-		e.Kind, e.LastWords, last = scan.Yours, message, time.Unix(sec, 0)
 	}
-	if !last.IsZero() {
-		e.Born, e.Died = first, last
-	}
+	return out
 }

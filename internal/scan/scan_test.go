@@ -136,7 +136,8 @@ func TestHostileRepoConfigRunsNothing(t *testing.T) {
 			t.Error("the signed commit was not read")
 		}
 		scan.Unpushed(p.Path)
-		scan.Promises(p)
+		scan.Promises(scan.Docs(p, scan.Files(p.Path, true), scan.Source))
+		scan.Uncommitted(p)
 	}
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("scanning executed a command from the repository's config")

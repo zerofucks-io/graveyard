@@ -25,6 +25,19 @@ var testHook = func() {}
 // crashHook lets tests stop just before the delete.
 var crashHook = func() {}
 
+func header(e Entry) *tar.Header {
+	h := &tar.Header{Name: e.Path, Mode: int64(e.Mode.Perm()), ModTime: e.Time, Format: tar.FormatPAX}
+	switch {
+	case e.Mode.IsDir():
+		h.Typeflag, h.Name = tar.TypeDir, e.Path+"/"
+	case e.Mode&os.ModeSymlink != 0:
+		h.Typeflag, h.Linkname = tar.TypeSymlink, e.Link
+	default:
+		h.Typeflag, h.Size = tar.TypeReg, e.Size
+	}
+	return h
+}
+
 func (s *Store) write(path string, root string, entries []Entry, m *meter) (err error) {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -34,15 +47,7 @@ func (s *Store) write(path string, root string, entries []Entry, m *meter) (err 
 	gz := gzip.NewWriter(f)
 	tw := tar.NewWriter(gz)
 	for _, e := range entries {
-		h := &tar.Header{Name: e.Path, Mode: int64(e.Mode.Perm()), ModTime: e.Time, Format: tar.FormatPAX}
-		switch {
-		case e.Mode.IsDir():
-			h.Typeflag, h.Name = tar.TypeDir, e.Path+"/"
-		case e.Mode&os.ModeSymlink != 0:
-			h.Typeflag, h.Linkname = tar.TypeSymlink, e.Link
-		default:
-			h.Typeflag, h.Size = tar.TypeReg, e.Size
-		}
+		h := header(e)
 		if err := tw.WriteHeader(h); err != nil {
 			return err
 		}
@@ -191,7 +196,7 @@ func (s *Store) Bury(p *Plan, cause string) (*Grave, error) {
 		return nil, fmt.Errorf("not enough free space in %s for %d bytes", s.Dir, p.Bytes)
 	}
 	g := &Grave{ID: newID(p.Path, time.Now()), Name: filepath.Base(p.Path), Path: p.Path, Buried: time.Now(),
-		Cause: cause, Bytes: p.Freed, Left: p.Left, Packages: p.Packages, Entries: p.Entries, Epitaph: p.Epitaph, State: "deleting"}
+		Cause: cause, Bytes: p.Freed, Left: p.Left, Packages: p.Packages, Envs: p.Envs, Entries: p.Entries, Epitaph: p.Epitaph, State: "deleting"}
 	final := s.archive(g.ID)
 	partial := final + ".partial"
 	err = s.write(partial, p.Path, p.Entries, s.stage("Archiving", p.Bytes))

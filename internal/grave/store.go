@@ -4,9 +4,11 @@ package grave
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -32,6 +34,8 @@ type Grave struct {
 	Archive  int64               `json:"archive_bytes"`
 	Left     []string            `json:"left_out,omitempty"`
 	Packages map[string][]string `json:"python_packages,omitempty"`
+	Envs     []*Env              `json:"conda_envs,omitempty"`
+	Replaces string              `json:"replaces,omitempty"` // the grave this one was repacked from
 	Epitaph  *Epitaph            `json:"epitaph,omitempty"`
 	Entries  []Entry             `json:"entries"`
 }
@@ -40,6 +44,7 @@ type Grave struct {
 type Store struct {
 	Dir      string
 	Progress Progress // optional
+	base     string   // the usual place, which may only point to Dir
 }
 
 // Open returns the store in $GRAVEYARD_HOME, or ~/.graveyard.
@@ -56,19 +61,59 @@ func Open() (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Store{Dir: dir}, os.MkdirAll(dir, 0o700)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	s := &Store{Dir: dir, base: dir}
+	if s.Dir, err = s.where(); err != nil {
+		return nil, err
+	}
+	if st, err := os.Stat(s.Dir); err != nil || !st.IsDir() {
+		return nil, fmt.Errorf("your graveyard was moved to %s, which isn't there now. Is that drive connected?", s.Dir)
+	}
+	return s, nil
+}
+
+// where reads the pointer left behind when a graveyard is moved.
+func (s *Store) where() (string, error) {
+	b, err := os.ReadFile(filepath.Join(s.base, pointer))
+	if errors.Is(err, os.ErrNotExist) {
+		return s.base, nil
+	}
+	if to := strings.TrimSpace(string(b)); err == nil && filepath.IsAbs(to) {
+		return to, nil
+	}
+	return "", fmt.Errorf("can't tell where the graveyard is: %s is unreadable", filepath.Join(s.base, pointer))
+}
+
+// Places returns every folder the graveyard uses.
+func (s *Store) Places() []string { return []string{s.base, s.Dir} }
+
+// files lists the graveyard's files with this ending.
+func (s *Store) files(ending string) (out []string) {
+	entries, _ := os.ReadDir(s.Dir)
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ending) {
+			out = append(out, filepath.Join(s.Dir, e.Name()))
+		}
+	}
+	return out
 }
 
 // lock keeps two graveyards from burying, raising or recovering at once. The
 // OS drops it if the process dies, so a crash never leaves it stuck.
 func (s *Store) lock() (unlock func(), err error) {
-	f, err := os.OpenFile(filepath.Join(s.Dir, "lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	f, err := os.OpenFile(filepath.Join(s.base, "lock"), os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, err
 	}
 	if err := lockFile(f); err != nil {
 		f.Close()
 		return nil, errors.New("another graveyard is at work; try again when it has finished")
+	}
+	if now, err := s.where(); err != nil || now != s.Dir {
+		f.Close()
+		return nil, errors.New("the graveyard has just been moved; try again")
 	}
 	return func() { f.Close() }, nil
 }
@@ -100,9 +145,8 @@ func (s *Store) save(g *Grave) error {
 
 // List returns every grave, newest first.
 func (s *Store) List() []*Grave {
-	files, _ := filepath.Glob(filepath.Join(s.Dir, "*.json"))
 	var out []*Grave
-	for _, f := range files {
+	for _, f := range s.files(".json") {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			continue

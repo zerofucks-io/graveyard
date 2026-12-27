@@ -31,6 +31,7 @@ type Project struct {
 	Stack      []string
 	LastWords  string
 	Cause      string
+	LeftFor    string // the path of the project that replaced it
 	Commits    int
 	Dirty      bool
 	Stashes    int
@@ -54,6 +55,7 @@ type Options struct {
 	Roots    []string // empty means every local drive
 	Now      time.Time
 	Progress func(dir string)
+	Avoid    []string // folders that hold graves
 }
 
 var manifests = []string{"package.json", "pyproject.toml", "requirements.txt", "setup.py", "Cargo.toml", "go.mod",
@@ -278,6 +280,9 @@ func diskSize(dir string) (n int64) {
 
 var unfinished = regexp.MustCompile(`(?i)\b(wip|todo|tmp|temp|almost|work in progress)\b`)
 
+// Unfinished is true if a commit message admits there is more to do.
+func Unfinished(message string) bool { return unfinished.MatchString(message) }
+
 func causes(all []*Project) {
 	for _, p := range all {
 		var next *Project
@@ -287,6 +292,9 @@ func causes(all []*Project) {
 				(next == nil || o.Born.Before(next.Born)) {
 				next = o
 			}
+		}
+		if next != nil && p.Dead {
+			p.LeftFor = next.Path
 		}
 		life := p.Died.Sub(p.Born)
 		switch {
@@ -334,8 +342,8 @@ func Run(o Options) *Result {
 	for _, m := range mounts {
 		w.blocked[m] = "mount point" // eligible drives are walked as their own root
 	}
-	if g := os.Getenv("GRAVEYARD_HOME"); g != "" {
-		w.blocked[g] = "graveyard archives"
+	for _, g := range o.Avoid {
+		w.blocked[filepath.Clean(g)] = "graveyard archives"
 	}
 	for _, r := range roots {
 		r = filepath.Clean(r)

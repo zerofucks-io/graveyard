@@ -6,15 +6,14 @@ import (
 	"strings"
 	"unicode"
 
+	"golang.org/x/term"
+
 	"github.com/zerofucks-io/graveyard/internal/scan"
 )
 
 var colour = os.Getenv("NO_COLOR") == "" && terminal(os.Stdout)
 
-func terminal(f *os.File) bool {
-	st, err := f.Stat()
-	return err == nil && st.Mode()&os.ModeCharDevice != 0
-}
+func terminal(f *os.File) bool { return term.IsTerminal(int(f.Fd())) }
 
 func paint(code, s string) string {
 	if !colour {
@@ -77,10 +76,13 @@ func wrap(s string, n int) []string {
 	line := []rune{}
 	for _, word := range strings.Fields(s) {
 		w := []rune(word)
-		if len(w) > inner-4 {
-			w = append(w[:inner-5], '…')
+		if columns(word) > inner-4 {
+			for columns(string(w)) > inner-5 {
+				w = w[:len(w)-1]
+			}
+			w = append(w, '…')
 		}
-		if len(line) > 0 && len(line)+1+len(w) > inner-4 {
+		if len(line) > 0 && columns(string(line))+1+columns(string(w)) > inner-4 {
 			lines, line = append(lines, string(line)), nil
 		}
 		if len(line) > 0 {
@@ -101,7 +103,7 @@ func wrap(s string, n int) []string {
 func tombstone(p *scan.Project) string {
 	var b strings.Builder
 	row := func(text string, style func(string) string) {
-		pad := inner - len([]rune(text))
+		pad := inner - columns(text)
 		left := max(0, pad/2)
 		b.WriteString("    " + grey("|") + strings.Repeat(" ", left) + style(text) +
 			strings.Repeat(" ", max(0, pad-left)) + grey("|") + "\n")

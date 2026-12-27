@@ -54,7 +54,11 @@ func (s *Store) Recover() []string {
 	}
 	defer unlock()
 	var notes []string
+	s.tidy()
 	for _, g := range s.List() {
+		if g.Replaces != "" && verify(s.archive(g.ID), g.Entries, nil) == nil {
+			_ = s.supersede(g) // a repack was cut short once its new grave was ready
+		}
 		if g.State != "deleting" {
 			continue
 		}
@@ -96,8 +100,7 @@ func (s *Store) Recover() []string {
 			g.Name, aside, s.archive(g.ID)))
 	}
 	// Half-written archives were never used, so nothing depends on them.
-	partial, _ := filepath.Glob(filepath.Join(s.Dir, "*.partial"))
-	for _, p := range partial {
+	for _, p := range s.files(".partial") {
 		if st, err := os.Stat(p); err == nil && time.Since(st.ModTime()) > 24*time.Hour {
 			os.Remove(p)
 		}

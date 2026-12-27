@@ -24,44 +24,94 @@ const (
 )
 
 var (
-	moonAt    = pt{1500, 235}
-	moonlight = rgb{0.86, 0.89, 0.92}
-	bone      = rgb{0.84, 0.82, 0.76}
-	fogColour = rgb{0.30, 0.345, 0.40}
-	black     = rgb{0.018, 0.022, 0.030}
+	moonAt = pt{1500, 235}
+	bone   = rgb{0.84, 0.82, 0.76}
+	black  = rgb{0.018, 0.022, 0.030}
 )
+
+// look is the light and weather of a picture.
+type look struct {
+	moon, glow       rgb
+	skyTop, skyLow   rgb
+	cloud, cloudLit  rgb
+	fog              rgb
+	grassFar, grassy rgb // the ground far away and close by
+	sheen            rgb
+	stone            rgb
+	thick            float64 // how much fog
+	snow             bool
+}
+
+var night = look{
+	moon: rgb{0.86, 0.89, 0.92}, glow: rgb{0.62, 0.68, 0.74},
+	skyTop: rgb{0.022, 0.030, 0.048}, skyLow: rgb{0.185, 0.220, 0.270},
+	cloud: rgb{0.10, 0.12, 0.15}, cloudLit: rgb{0.50, 0.55, 0.60},
+	fog:      rgb{0.30, 0.345, 0.40},
+	grassFar: rgb{0.105, 0.125, 0.130}, grassy: rgb{0.030, 0.037, 0.040},
+	sheen: rgb{0.42, 0.47, 0.50}, stone: rgb{0.610, 0.635, 0.650}, thick: 1,
+}
+
+// Styles lists the pictures PNG can draw. The first is the usual one.
+var Styles = []string{"night", "fog", "snow", "blood-moon"}
+
+func lookOf(style string) (look, error) {
+	l := night
+	switch style {
+	case "", "night":
+	case "fog":
+		l.thick = 2.6
+		l.fog = rgb{0.40, 0.44, 0.47}
+		l.skyLow = rgb{0.270, 0.300, 0.335}
+	case "snow":
+		l.snow = true
+		l.skyTop, l.skyLow = rgb{0.035, 0.050, 0.085}, rgb{0.250, 0.300, 0.380}
+		l.fog = rgb{0.42, 0.48, 0.56}
+		l.grassFar, l.grassy = rgb{0.50, 0.56, 0.64}, rgb{0.30, 0.35, 0.43}
+		l.sheen = rgb{0.86, 0.90, 0.95}
+	case "blood-moon":
+		l.moon, l.glow = rgb{0.80, 0.22, 0.13}, rgb{0.55, 0.13, 0.09}
+		l.skyTop, l.skyLow = rgb{0.032, 0.016, 0.022}, rgb{0.230, 0.090, 0.085}
+		l.cloud, l.cloudLit = rgb{0.10, 0.050, 0.055}, rgb{0.46, 0.15, 0.11}
+		l.fog = rgb{0.33, 0.165, 0.155}
+		l.grassFar, l.grassy = rgb{0.125, 0.085, 0.080}, rgb{0.038, 0.027, 0.028}
+		l.sheen, l.stone = rgb{0.50, 0.20, 0.16}, rgb{0.600, 0.520, 0.500}
+	default:
+		return l, fmt.Errorf("there is no %q style; try one of: %s", style, strings.Join(Styles, ", "))
+	}
+	return l, nil
+}
 
 func drawSky(c *canvas) {
 	c.each(0, 0, width, height, func(x, y int) {
 		fx, fy := float64(x), float64(y)
-		base := rgb{0.022, 0.030, 0.048}.mix(rgb{0.185, 0.220, 0.270}, math.Pow(clamp(fy/horizon, 0, 1), 1.7))
+		base := c.skyTop.mix(c.skyLow, math.Pow(clamp(fy/horizon, 0, 1), 1.7))
 		d := math.Hypot(fx-moonAt.x, fy-moonAt.y)
 		cloud := smooth(0.46, 0.80, fbm(fx/420, fy/120, 6, 11))
 		col := base
 		if s := hash(x, y, 5); s > 0.99975 && fy < 460 {
-			col = col.mix(moonlight, (s-0.99975)*4000*0.6*(1-cloud))
+			col = col.mix(c.moon, (s-0.99975)*4000*0.6*(1-cloud))
 		}
 		glow := 0.55*math.Exp(-d/95) + 0.26*math.Exp(-d/420)
-		col = col.mix(rgb{0.62, 0.68, 0.74}, glow)
+		col = col.mix(c.glow, glow)
 		if d < 64 {
 			face := 0.80 + 0.30*(fbm(fx/26, fy/26, 5, 40)-0.35)
 			limb := 1 - 0.22*math.Pow(d/64, 4)
-			col = col.mix(moonlight.mul(face*limb*1.08), clamp(64-d, 0, 1))
+			col = col.mix(c.moon.mul(face*limb*1.08), clamp(64-d, 0, 1))
 		}
-		lit := rgb{0.10, 0.12, 0.15}.mix(rgb{0.50, 0.55, 0.60}, 0.85*math.Exp(-d/260))
+		lit := c.cloud.mix(c.cloudLit, 0.85*math.Exp(-d/260))
 		c.px[y*c.w+x] = col.mix(lit, cloud*0.62)
 	})
 }
 
 func drawHills(c *canvas) {
 	for i, h := range []struct{ y, amp, scale, shade float64 }{{560, 90, 420, 0.62}, {610, 60, 260, 0.36}} {
-		col := black.mix(fogColour, h.shade)
+		col := black.mix(c.fog, h.shade)
 		for x := 0; x < c.w; x++ {
 			fx := float64(x)
 			top := h.y - h.amp*(fbm(fx/h.scale, 3, 4, 70+i)-0.4)
 			top -= 16 * fbm(fx/9, 8, 3, 80+i) // a ragged tree line
 			for y := int(top); y < c.h; y++ {
-				c.blend(x, y, col.mix(fogColour, 0.5*smooth(top, horizon+60, float64(y))), clamp(float64(y)-top+1, 0, 1))
+				c.blend(x, y, col.mix(c.fog, 0.5*smooth(top, horizon+60, float64(y))), clamp(float64(y)-top+1, 0, 1))
 			}
 		}
 	}
@@ -79,10 +129,14 @@ func drawGround(c *canvas) {
 		for y := int(top); y < c.h; y++ {
 			fy := float64(y)
 			depth := math.Max(0, (fy-top)/(float64(c.h)-top))
+			rough := 0.45
+			if c.snow {
+				rough = 1.05
+			}
 			n := fbm(fx/(6+50*depth), fy/(2+9*depth), 5, 100)
-			col := rgb{0.105, 0.125, 0.130}.mix(rgb{0.030, 0.037, 0.040}, math.Sqrt(depth)).mul(0.45 + 1.1*n)
+			col := c.grassFar.mix(c.grassy, math.Sqrt(depth)).mul(rough + (1.55-rough)*n)
 			sheen := math.Exp(-math.Abs(fx-moonAt.x)/520) * math.Exp(-depth*3.2)
-			c.blend(x, y, col.mix(rgb{0.42, 0.47, 0.50}, 0.34*sheen*n), clamp(fy-top+1, 0, 1))
+			c.blend(x, y, col.mix(c.sheen, 0.34*sheen*n), clamp(fy-top+1, 0, 1))
 		}
 	}
 }
@@ -91,7 +145,7 @@ func drawFog(c *canvas, y, spread, strength float64, seed int) {
 	c.each(0, y-3*spread, float64(c.w), y+3*spread, func(px, py int) {
 		fx, fy := float64(px), float64(py)
 		band := math.Exp(-(fy - y) * (fy - y) / (2 * spread * spread))
-		c.blend(px, py, fogColour, strength*band*smooth(0.28, 0.78, fbm(fx/330, fy/85, 5, seed)))
+		c.blend(px, py, c.fog, c.thick*strength*band*smooth(0.28, 0.78, fbm(fx/330, fy/85, 5, seed)))
 	})
 }
 
@@ -177,7 +231,7 @@ func drawStone(c *canvas, cx, base, w, h float64, kind, seed int, haze float64) 
 				return
 			}
 			d, _ := edge(poly, p)
-			c.blend(x, y, rgb{0.085, 0.098, 0.115}.mul(0.55+0.8*fbm(float64(x)/14, float64(y)/30, 4, seed)).mix(fogColour, haze), clamp(d+0.5, 0, 1))
+			c.blend(x, y, rgb{0.085, 0.098, 0.115}.mul(0.55+0.8*fbm(float64(x)/14, float64(y)/30, 4, seed)).mix(c.fog, haze), clamp(d+0.5, 0, 1))
 		})
 	}
 	bevel := math.Max(2.2, w*0.030)
@@ -199,11 +253,27 @@ func drawStone(c *canvas, cx, base, w, h float64, kind, seed int, haze float64) 
 		if pit := noise(u/2.1, v/2.1, seed+7); pit > 0.93 {
 			light *= 0.80
 		}
-		col := rgb{0.610, 0.635, 0.650}.mul(clamp(light, 0.06, 1.35))
+		col := c.stone.mul(clamp(light, 0.06, 1.35))
 		lichen := smooth(0.60, 0.74, fbm(u/30, v/30, 5, seed+200)) * (0.25 + 0.75*smooth(-h*0.6, 0, fy-base))
 		col = col.mix(rgb{0.235, 0.265, 0.205}.mul(0.6+0.8*fine), 0.55*lichen)
-		c.blend(x, y, col.mix(fogColour, haze), clamp(d+0.5, 0, 1))
+		if c.snow { // it settles on whatever faces up
+			rim := (5 + 9*fbm(u/14, 2, 3, seed+300)) * scale
+			col = col.mix(rgb{0.84, 0.88, 0.94}, smooth(0.25, 0.75, -n.y)*smooth(rim+1.5, rim-1.5, d))
+		}
+		c.blend(x, y, col.mix(c.fog, haze), clamp(d+0.5, 0, 1))
 	})
+}
+
+// snowfall scatters flakes, larger and softer the nearer they are.
+func snowfall(c *canvas, r *rand.Rand) {
+	for i := 0; i < 1500; i++ {
+		x, y := r.Float64()*width, r.Float64()*height
+		size := 0.8 + 3.4*math.Pow(r.Float64(), 5)
+		alpha := (0.25 + 0.55*r.Float64()) / math.Sqrt(size)
+		c.each(x-size-1, y-size-1, x+size+1, y+size+1, func(px, py int) {
+			c.blend(px, py, rgb{0.90, 0.93, 0.97}, alpha*smooth(size+0.8, size*0.3, math.Hypot(float64(px)-x, float64(py)-y)))
+		})
+	}
 }
 
 func grass(c *canvas, r *rand.Rand, cx, base, spread, size float64, count int, haze float64) {
@@ -213,7 +283,10 @@ func grass(c *canvas, r *rand.Rand, cx, base, spread, size float64, count int, h
 		l := size * (0.35 + 0.75*r.Float64())
 		tip := pt{x + (r.Float64()-0.42)*l*0.9, y - l}
 		mid := pt{x + (tip.x-x)*0.35, y - l*0.6}
-		col := rgb{0.040, 0.050, 0.050}.mix(rgb{0.25, 0.29, 0.29}, math.Pow(r.Float64(), 3)).mix(fogColour, haze)
+		col := rgb{0.040, 0.050, 0.050}.mix(rgb{0.25, 0.29, 0.29}, math.Pow(r.Float64(), 3)).mix(c.fog, haze)
+		if c.snow {
+			col = col.mix(rgb{0.62, 0.67, 0.74}, 0.45*r.Float64())
+		}
 		w := size / 26
 		c.line(pt{x, y}, mid, w, w*0.7, col, 0.95)
 		c.line(mid, tip, w*0.7, 0.25, col, 0.95)
@@ -275,7 +348,7 @@ fit: // one line if it can be, then two, shrinking before cutting a name short
 			for x := cx - 34*k; x < cx+34*k; x++ {
 				a := smooth(34*k, 8*k, math.Abs(x-cx))
 				c.blend(int(x), int(y+17*k), black, 0.85*a)
-				c.blend(int(x), int(y+17*k)+1, moonlight, 0.30*a)
+				c.blend(int(x), int(y+17*k)+1, c.moon, 0.30*a)
 			}
 		}
 		y += r.after
@@ -285,17 +358,23 @@ fit: // one line if it can be, then two, shrinking before cutting a name short
 	}
 }
 
-// PNG writes a picture of the graves to path, which must not exist yet.
-func PNG(path string, stones []Stone, summary string) error {
+// PNG writes a picture of the graves to path, which must not exist yet. styleName is
+// one of Styles, or empty.
+func PNG(path string, stones []Stone, summary, styleName string) error {
+	l, err := lookOf(styleName)
+	if err != nil {
+		return err
+	}
 	f, err := loadFonts()
 	if err != nil {
 		return err
 	}
 	c := newCanvas(width, height)
+	c.look = l
 	r := rand.New(rand.NewSource(7))
 	drawSky(c)
 	drawHills(c)
-	branch(c, r, pt{1800, horizon + 30}, -math.Pi/2-0.05, 105, 8, black.mix(fogColour, 0.42))
+	branch(c, r, pt{1800, horizon + 30}, -math.Pi/2-0.05, 105, 8, black.mix(c.fog, 0.42))
 	drawFog(c, 590, 40, 0.75, 21)
 	drawGround(c)
 
@@ -350,16 +429,23 @@ func PNG(path string, stones []Stone, summary string) error {
 	drawFog(c, 1085, 34, 0.30, 51)
 	grass(c, r, 960, height+6, 980, 60, 900, 0)
 
+	if c.snow {
+		snowfall(c, r)
+	}
 	c.write(style{f.caps, 92, 26}, "GRAVEYARD", 960, 178, bone, 0.96)
 	c.write(style{f.italic, 36, 1.2}, "Built with ZeroFucks", 960, 236, bone, 0.80)
 	if hidden := len(far) - len(drawn); hidden > 0 {
 		summary = fmt.Sprintf("%s  ·  %d more beyond the hill", summary, hidden)
 	}
 	foot := style{f.text, 27, 2.2}
-	for _, o := range []float64{-2, 0, 2} {
-		c.write(foot, foot.cut(summary, 1700), 960+o, 1168, black, 0.7)
+	ink, shade := bone, black
+	if c.snow {
+		ink, shade = black, rgb{0.62, 0.68, 0.76}
 	}
-	c.write(foot, foot.cut(summary, 1700), 960, 1167, bone, 0.92)
+	for _, o := range []float64{-2, 0, 2} {
+		c.write(foot, foot.cut(summary, 1700), 960+o, 1168, shade, 0.7)
+	}
+	c.write(foot, foot.cut(summary, 1700), 960, 1167, ink, 0.92)
 
 	for y := 0; y < c.h; y++ { // vignette and film grain
 		for x := 0; x < c.w; x++ {

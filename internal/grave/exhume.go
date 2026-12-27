@@ -2,12 +2,15 @@ package grave
 
 import (
 	"archive/tar"
+	"bytes"
 	"fmt"
 	"io"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/zerofucks-io/graveyard/internal/scan"
 )
 
 // extract writes the archived entries that place accepts into root, under the
@@ -130,4 +133,15 @@ func (s *Store) Exhume(g *Grave, what, into string) (string, error) {
 		return "", err
 	}
 	return final, os.Rename(filepath.Join(tmp, path.Base(what)), final)
+}
+
+// Peek reads small files out of a grave without restoring anything. It also
+// returns the commits git logged in the folder.
+func (s *Store) Peek(g *Grave, want func(name string) bool) (map[string][]byte, []scan.Commit, error) {
+	docs, err := s.gather(g, "Listening", func(e Entry) bool {
+		return e.Path == headLog || e.Size <= 1<<20 && !strings.HasPrefix(e.Path, ".git/") && want(e.Path)
+	})
+	log := docs[headLog]
+	delete(docs, headLog)
+	return docs, commitsIn(bytes.NewReader(log)), err
 }

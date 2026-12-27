@@ -1,11 +1,20 @@
 package grave
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 )
+
+// NameOf is the name part of a grave's id.
+func NameOf(id string) string {
+	if i := len(id) - len("-20060102-150405.000"); i > 0 {
+		return id[:i]
+	}
+	return id
+}
 
 // Find returns the grave with this id or, if only one has it, this name or path.
 func (s *Store) Find(what string) (*Grave, error) {
@@ -15,7 +24,7 @@ func (s *Store) Find(what string) (*Grave, error) {
 		if g.ID == what {
 			return g, nil
 		}
-		if g.Name == what || g.Path == abs {
+		if g.Name == what || g.Path == abs || NameOf(g.ID) == what {
 			matches = append(matches, g)
 		}
 	}
@@ -31,6 +40,9 @@ func (s *Store) Find(what string) (*Grave, error) {
 	}
 	return nil, fmt.Errorf("several graves match; use one of: %s", strings.Join(ids, ", "))
 }
+
+// RebuildDir is where Raise puts the package lists of what was left out.
+const RebuildDir = "graveyard-rebuild"
 
 // Raise restores a grave to where it was. It never overwrites anything.
 func (s *Store) Raise(g *Grave) error {
@@ -77,6 +89,25 @@ func (s *Store) Raise(g *Grave) error {
 			}
 		}
 	}
+	// The record goes with the grave, so its package lists must be kept elsewhere.
+	if lists := recipesFor(g); len(lists) > 0 {
+		if err := root.MkdirAll(RebuildDir, 0o755); err != nil {
+			return err
+		}
+		for name, body := range lists {
+			f, err := root.OpenFile(filepath.Join(RebuildDir, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+			if os.IsExist(err) {
+				f, err = root.OpenFile(filepath.Join(RebuildDir, g.ID+"-"+name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+			}
+			if err != nil {
+				return err
+			}
+			_, err = f.WriteString(body)
+			if err = errors.Join(err, f.Close()); err != nil {
+				return err
+			}
+		}
+	}
 	// Deepest first, so setting a folder's date isn't undone by its contents.
 	for i := len(g.Entries) - 1; i >= 0; i-- {
 		e := g.Entries[i]
@@ -100,4 +131,12 @@ func (s *Store) Raise(g *Grave) error {
 		return err
 	}
 	return os.Remove(s.record(g.ID))
+}
+
+// Names lists the names of the graves without opening their records.
+func (s *Store) Names() (out []string) {
+	for _, f := range s.files(".json") {
+		out = append(out, NameOf(strings.TrimSuffix(filepath.Base(f), ".json")))
+	}
+	return out
 }

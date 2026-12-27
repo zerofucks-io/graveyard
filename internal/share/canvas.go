@@ -26,9 +26,10 @@ func smooth(a, b, v float64) float64 {
 type canvas struct {
 	w, h int
 	px   []rgb
+	look
 }
 
-func newCanvas(w, h int) *canvas { return &canvas{w, h, make([]rgb, w*h)} }
+func newCanvas(w, h int) *canvas { return &canvas{w: w, h: h, px: make([]rgb, w*h), look: night} }
 
 func (c *canvas) blend(x, y int, col rgb, a float64) {
 	if x < 0 || y < 0 || x >= c.w || y >= c.h || a <= 0 {

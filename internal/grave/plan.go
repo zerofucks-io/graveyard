@@ -45,6 +45,7 @@ type Plan struct {
 	RecentAt time.Time
 	Packages map[string][]string
 	Epitaph  *Epitaph // optional, kept with the grave
+	Envs     []*Env   // conda environments to leave out
 }
 
 // rebuildable is true only if git ignores the folder, tracks nothing in it,
@@ -153,10 +154,6 @@ func collect(root string, skip func(rel string) bool, m *meter) ([]Entry, error)
 // protected rejects folders that must never be buried.
 func (s *Store) protected(dir string) error {
 	home, _ := os.UserHomeDir()
-	inside := func(p, d string) bool {
-		rel, err := filepath.Rel(d, p)
-		return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-	}
 	real, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return err
@@ -166,7 +163,7 @@ func (s *Store) protected(dir string) error {
 		return fmt.Errorf("that is a whole drive")
 	case home != "" && inside(home, dir):
 		return fmt.Errorf("that is, or contains, your home folder")
-	case inside(s.Dir, dir) || inside(dir, s.Dir):
+	case inside(s.Dir, dir) || inside(dir, s.Dir) || inside(s.base, dir) || inside(dir, s.base):
 		return fmt.Errorf("that overlaps the graveyard itself")
 	}
 	if info, err := os.Lstat(dir); err != nil || !info.IsDir() || real != dir && info.Mode()&os.ModeSymlink != 0 {
@@ -193,8 +190,9 @@ func (s *Store) protected(dir string) error {
 	return nil
 }
 
-// Plan reads the folder and works out what to keep. It changes nothing.
-func (s *Store) Plan(dir string) (*Plan, error) {
+// Plan reads the folder and works out what to keep, without the environments in
+// leave. It changes nothing.
+func (s *Store) Plan(dir string, leave ...*Env) (*Plan, error) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, err
@@ -202,15 +200,19 @@ func (s *Store) Plan(dir string) (*Plan, error) {
 	if err := s.protected(dir); err != nil {
 		return nil, fmt.Errorf("refusing to bury %s: %w", dir, err)
 	}
-	p := &Plan{Path: dir, Packages: map[string][]string{}}
+	p := &Plan{Path: dir, Packages: map[string][]string{}, Envs: leave}
+	env := map[string]bool{}
+	for _, e := range leave {
+		env[e.Path] = true
+	}
 	_, gitErr := os.Lstat(filepath.Join(dir, ".git"))
 	p.Entries, err = collect(dir, func(rel string) bool {
-		if gitErr != nil || recipes[filepath.Base(rel)] == nil || !rebuildable(dir, rel) {
+		if !env[filepath.ToSlash(rel)] && (gitErr != nil || recipes[filepath.Base(rel)] == nil || !rebuildable(dir, rel)) {
 			return false
 		}
 		full := filepath.Join(dir, rel)
 		p.Left = append(p.Left, filepath.ToSlash(rel))
-		if pk := pythonPackages(full); len(pk) > 0 {
+		if pk := pythonPackages(full); len(pk) > 0 && !env[filepath.ToSlash(rel)] {
 			p.Packages[filepath.ToSlash(rel)] = pk
 		}
 		filepath.WalkDir(full, func(_ string, d fs.DirEntry, err error) error {

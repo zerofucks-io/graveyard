@@ -28,23 +28,63 @@ No folders to name and no config. It finds your local drives itself.
 
 ## Commands
 
+Run `graveyard` to walk the cemetery: the dead, the buried and the fading, with search, sorting and a tombstone beside the list. Press `?` for the keys. `graveyard --plain` asks one question at a time instead.
+
+**Find**
+
 | Command | What it does |
 |---|---|
-| `graveyard` | find the dead, then bury or spare them |
-| `graveyard scan [-v]` | just list them (`-v` adds what was skipped and what is alive) |
+| `graveyard scan [-v]` | list the dead (`-v` adds what was skipped and what is alive) |
 | `graveyard why <folder>` | explain the verdict on a folder |
-| `graveyard autopsy <folder>` | how a project lived and died: its pulse, best day, last words and loose ends |
 | `graveyard omens` | which of your living projects are next, and how long they have |
+| `graveyard spare <folder>` | never ask about it again |
+
+**Investigate**
+
+| Command | What it does |
+|---|---|
+| `graveyard autopsy <folder>` | how a project lived and died: its pulse, best day, last words and loose ends |
+| `graveyard seance <folder or name>` | how to pick a project up again, even a buried one: what was unfinished, its TODOs, and the commands to try |
+| `graveyard family` | which projects replaced which, from `todo-app` to `todo-app-v4` |
+
+**Bury**
+
+| Command | What it does |
+|---|---|
 | `graveyard bury <folder>` | bury one project |
 | `graveyard list` | show what is buried |
 | `graveyard visit <name>` | read a buried project's tombstone and see what is in the grave |
 | `graveyard exhume <name> <file>` | copy one file or folder out of a grave, without raising it |
 | `graveyard raise <name>` | put it back where it was |
-| `graveyard spare <folder>` | never ask about it again |
-| `graveyard stats` | the coroner's report: lifespans, weapon of choice, deadliest month |
-| `graveyard share [--hide-names] [--upload]` | draw your cemetery as a PNG, buried projects included |
 
-`--upload` sends only that picture to imgbb, after asking. It needs your own key in `IMGBB_API_KEY`.
+**Look after the graves**
+
+| Command | What it does |
+|---|---|
+| `graveyard check [name]` | read the archives from start to end and report damage |
+| `graveyard repack <name>` | slim a grave down by leaving out its conda environments |
+| `graveyard move <folder>` | move the whole graveyard, for example to a bigger drive |
+
+**Show off**
+
+| Command | What it does |
+|---|---|
+| `graveyard stats` | the coroner's report: lifespans, weapon of choice, deadliest month |
+| `graveyard obituary [year]` | a year of dead projects, as Markdown and a picture |
+| `graveyard share` | draw your cemetery as a PNG, buried projects included |
+
+`share` and `obituary` take `--hide-names` and `--style night`, `fog`, `snow` or `blood-moon`. `share --upload` sends only that picture to imgbb, after asking. It needs your own key in `IMGBB_API_KEY`.
+
+`scan`, `list` and `stats` take `--json`, for scripts.
+
+For tab completion, add the line for your shell to its startup file:
+
+```sh
+source <(graveyard completion bash)      # ~/.bashrc
+source <(graveyard completion zsh)       # ~/.zshrc, after compinit
+graveyard completion fish | source       # ~/.config/fish/config.fish
+graveyard completion powershell | Out-String | Invoke-Expression   # $PROFILE
+```
 
 ## How it avoids burying your machine
 
@@ -55,6 +95,7 @@ No folders to name and no config. It finds your local drives itself.
 - **Runs nothing it finds.** A repo's own git config can't make a scan start a program or fetch anything.
 - **Verify, then delete.** The archive is written, read back and compared by SHA-256, and the folder is checked for changes before it goes. There is no "bury all". If the power goes out halfway, the next run finishes or undoes the burial.
 - **Leaves out only what can be rebuilt:** git ignores it, tracks nothing in it, and the file that recreates it exists. `.env`, data, stashes and uncommitted work are kept.
+- **Asks about conda environments.** They can be left out too, but only if you say so. It names any file in them that no package put there, and `raise` gives you the package list to rebuild from.
 
 ## Stacks
 
@@ -62,7 +103,7 @@ Go, Rust, Python, Jupyter, JavaScript, TypeScript, Java, Kotlin, Scala, Groovy, 
 
 ## Know the limits
 
-- Archives live in `~/.graveyard` (set `GRAVEYARD_HOME` to move it). They are **not encrypted** and **not a backup**.
+- Archives live in `~/.graveyard` (`graveyard move` takes them elsewhere; `GRAVEYARD_HOME` names another place to use). They are **not encrypted** and **not a backup**.
 - Extended attributes and file ownership are not preserved. Hard links come back as separate copies.
 - Processes of other users are not visible without admin rights.
 - No check can find every use of a folder, such as a script on another machine.

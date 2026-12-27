@@ -47,13 +47,13 @@ func daysLeft(p *scan.Project, now time.Time) int {
 
 // autopsy tells how a project lived and died.
 func autopsy(p *scan.Project, history []scan.Commit, unpushed, promises int, now time.Time) []string {
-	const day = "Mon 2 Jan 2006"
-	out := []string{label("Born", p.Born.Local().Format(day))}
+	const date = "Mon 2 Jan 2006"
+	out := []string{label("Born", p.Born.Local().Format(date))}
 	if p.Dead {
-		out = append(out, label("Time of death", p.Died.Local().Format(day+", 15:04")+", by "+clean(p.Evidence)),
+		out = append(out, label("Time of death", p.Died.Local().Format(date+", 15:04")+", by "+clean(p.Evidence)),
 			label("Cause", clean(p.Cause)))
 	} else {
-		out = append(out, label("Last sign of life", p.Died.Local().Format(day+", 15:04")+", by "+clean(p.Evidence)),
+		out = append(out, label("Last sign of life", p.Died.Local().Format(date+", 15:04")+", by "+clean(p.Evidence)),
 			label("Prognosis", count(daysLeft(p, now), "day")+" to live, unless you touch it"))
 	}
 	out = append(out, label("Lived", lifespan(p.Died.Sub(p.Born))))
@@ -67,7 +67,7 @@ func autopsy(p *scan.Project, history []scan.Commit, unpushed, promises int, now
 		for _, c := range history {
 			t := c.When.Local()
 			when = append(when, t)
-			d := t.Format(day)
+			d := t.Format(date)
 			if perDay[d]++; perDay[d] > busy {
 				busiest, busy = d, perDay[d]
 			}
@@ -125,20 +125,32 @@ func autopsy(p *scan.Project, history []scan.Commit, unpushed, promises int, now
 	return out
 }
 
+func autopsyOf(p *scan.Project) []string {
+	docs := scan.Docs(p, scan.Files(p.Path, p.HasGit()), scan.Source)
+	return autopsy(p, scan.History(p.Path), scan.Unpushed(p.Path), len(scan.Promises(docs)), time.Now())
+}
+
 func showAutopsy(p *scan.Project) {
 	fmt.Println()
-	for _, l := range autopsy(p, scan.History(p.Path), scan.Unpushed(p.Path), scan.Promises(p), time.Now()) {
+	for _, l := range autopsyOf(p) {
 		fmt.Println("  " + l)
 	}
+}
+
+// fading returns your living projects that have gone quiet, the nearest to death first.
+func fading(ps []*scan.Project, spared map[string]bool, now time.Time) (out []*scan.Project) {
+	for _, p := range ps { // already sorted by last activity, oldest first
+		if !p.Dead && p.Kind == scan.Yours && !spared[p.Path] && now.Sub(p.Died) >= scan.DeadAfter/3 {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // omens lists your living projects that have gone quiet, the nearest to death first.
 func omens(ps []*scan.Project, spared map[string]bool, now time.Time) []string {
 	var out []string
-	for _, p := range ps { // already sorted by last activity, oldest first
-		if p.Dead || p.Kind != scan.Yours || spared[p.Path] || now.Sub(p.Died) < scan.DeadAfter/3 {
-			continue
-		}
+	for _, p := range fading(ps, spared, now) {
 		left := daysLeft(p, now)
 		const width = 20
 		full := min(width, int(math.Ceil(float64(left)/scan.DeadAfter.Hours()*24*width)))

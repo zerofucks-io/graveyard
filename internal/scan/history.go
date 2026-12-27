@@ -40,18 +40,70 @@ func Unpushed(dir string) int {
 	return n
 }
 
-var promise = regexp.MustCompile(`\b(TODO|FIXME|HACK|XXX)\b`)
+// HasGit is true if the project has a readable git history.
+func (p *Project) HasGit() bool { return p.repo.ok }
 
-// Promises counts the TODOs left in the project's source.
-func Promises(p *Project) (n int) {
-	for _, f := range Files(p.Path, p.repo.ok) {
-		if languages[strings.ToLower(filepath.Ext(f))] == "" {
-			continue
-		}
-		b, err := readSmall(filepath.Join(p.Path, filepath.FromSlash(f)))
-		if err == nil && !bytes.Contains(b, []byte{0}) {
-			n += len(promise.FindAll(b, -1))
+// Uncommitted lists changed files. It is empty if they can't be read safely.
+func Uncommitted(p *Project) (out []string) {
+	if !p.repo.ok || p.repo.unknown {
+		return nil
+	}
+	st, _ := Git(p.Path, "status", "--porcelain", "-z", "--no-renames", "--ignore-submodules=all")
+	for _, line := range strings.Split(st, "\x00") {
+		if len(line) > 3 {
+			out = append(out, line[3:])
 		}
 	}
-	return n
+	return out
+}
+
+// Source is true for a file of code, outside installed packages and hidden folders.
+func Source(name string) bool {
+	parts := strings.Split(strings.ToLower(name), "/")
+	for _, d := range parts[:len(parts)-1] {
+		if skipNames[d] != "" || strings.HasPrefix(d, ".") || d == "target" || d == "vendor" || d == "conda-meta" {
+			return false
+		}
+	}
+	return languages[strings.ToLower(filepath.Ext(name))] != ""
+}
+
+// Docs reads those of the project's files that want accepts.
+func Docs(p *Project, files []string, want func(name string) bool) map[string][]byte {
+	docs := map[string][]byte{}
+	for _, f := range files {
+		if want(f) {
+			if b, err := readSmall(filepath.Join(p.Path, filepath.FromSlash(f))); err == nil {
+				docs[f] = b
+			}
+		}
+	}
+	return docs
+}
+
+var promise = regexp.MustCompile(`\b(TODO|FIXME|HACK|XXX)\b.*`)
+
+// Promise is a TODO somebody meant to keep.
+type Promise struct {
+	File string
+	Line int
+	Text string
+}
+
+// Promises finds the TODOs in source files.
+func Promises(docs map[string][]byte) (out []Promise) {
+	for f, b := range docs {
+		if !Source(f) || bytes.Contains(b, []byte{0}) {
+			continue
+		}
+		for i, line := range bytes.Split(b, []byte("\n")) {
+			if m := promise.Find(line); m != nil {
+				out = append(out, Promise{f, i + 1, strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(string(m)), "*/"))})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].File < out[j].File || out[i].File == out[j].File && out[i].Line < out[j].Line
+	})
+	return out
 }

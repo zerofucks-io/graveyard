@@ -261,7 +261,7 @@ func TestSecondGraveyardStaysOutOfTheWay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other := &Store{Dir: s.Dir}
+	other := reopen(t)
 	ran := false
 	testHook = func() { // the record says "deleting", as after a crash
 		ran = true
