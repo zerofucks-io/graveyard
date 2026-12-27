@@ -36,8 +36,14 @@ const help = `
   graveyard scan            list them without asking anything
         -v                  also list what was skipped and why
   graveyard why <folder>    explain the verdict on a folder
+  graveyard autopsy <folder>
+                            how a project lived and died
+  graveyard omens           which living projects are next
   graveyard bury <folder>   archive one project, verify, then delete it
   graveyard list            show what is buried
+  graveyard visit <name>    read a buried project's tombstone and see what is in the grave
+  graveyard exhume <name> <file>
+                            copy one file or folder out of a grave, into this folder
   graveyard raise <name>    put a project back where it was
   graveyard spare <folder>  never ask about it again
   graveyard stats           the coroner's report
@@ -179,18 +185,21 @@ func withBar(s *grave.Store, fn func() error) error {
 }
 
 // bury shows exactly what will happen to one folder and asks before doing it.
-func bury(s *grave.Store, p *scan.Project, path, cause string) (bool, error) {
+func bury(s *grave.Store, p *scan.Project, path, cause string) (*grave.Grave, error) {
 	snap := inuse.Take() // checked again at the moment of burial
 	if len(snap.Failed) > 0 {
-		return false, fmt.Errorf("can't tell what is in use: %s", strings.Join(snap.Failed, "; "))
+		return nil, fmt.Errorf("can't tell what is in use: %s", strings.Join(snap.Failed, "; "))
 	}
 	if why := append(neededBy(p), snap.Uses(path)...); len(why) > 0 {
-		return false, fmt.Errorf("it is in use: %s", strings.Join(why, "; "))
+		return nil, fmt.Errorf("it is in use: %s", strings.Join(why, "; "))
 	}
 	var plan *grave.Plan
 	err := withBar(s, func() (err error) { plan, err = s.Plan(path); return })
 	if err != nil {
-		return false, err
+		return nil, err
+	}
+	if p != nil {
+		plan.Epitaph = grave.EpitaphOf(p)
 	}
 	fmt.Printf("\n  %s\n  archive %s, free %s\n", bold(clean(plan.Path)), size(plan.Bytes), size(plan.Freed))
 	if len(plan.Left) > 0 {
@@ -209,18 +218,18 @@ func bury(s *grave.Store, p *scan.Project, path, cause string) (bool, error) {
 		fmt.Printf("  it has %d stashes (kept)\n", p.Stashes)
 	}
 	if !yes("Bury it?") {
-		return false, nil
+		return nil, nil
 	}
 	if (p == nil || p.Kind != scan.Yours) && !yes("This may not be your own work. Really bury it?") {
-		return false, nil
+		return nil, nil
 	}
 	var g *grave.Grave
 	err = withBar(s, func() (err error) { g, err = s.Bury(plan, cause); return })
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	fmt.Printf("  %s Undo with: graveyard raise %s\n", green("Buried."), g.ID)
-	return true, nil
+	return g, nil
 }
 
 func walkthrough(s *grave.Store) error {
@@ -233,6 +242,8 @@ func walkthrough(s *grave.Store) error {
 		return nil
 	}
 	fmt.Printf("\n  %s\n", green(c.summary()))
+	var funeral []*grave.Grave
+	defer func() { farewell(funeral) }()
 	for i, p := range all {
 		if i == len(c.yours) && i < len(c.graves()) {
 			fmt.Printf("\n  %s\n", bold("No git history. Look before you bury."))
@@ -242,10 +253,18 @@ func walkthrough(s *grave.Store) error {
 		}
 		fmt.Printf("\n%s  %s\n  %s\n", tombstone(p), grey(clean(p.Path)),
 			grey(fmt.Sprintf("%d of %d · %s · by %s", i+1, len(all), size(p.SizeOnDisk), p.Evidence)))
-		switch ask("[b]ury  [s]pare  [n]ext  [q]uit") {
+		answer := ask("[b]ury  [s]pare  [a]utopsy  [n]ext  [q]uit")
+		for answer == "a" {
+			showAutopsy(p)
+			fmt.Println()
+			answer = ask("[b]ury  [s]pare  [n]ext  [q]uit")
+		}
+		switch answer {
 		case "b":
-			if _, err := bury(s, p, p.Path, p.Cause); err != nil {
+			if g, err := bury(s, p, p.Path, p.Cause); err != nil {
 				fmt.Printf("  %s %v\n", red("Not buried:"), err)
+			} else if g != nil {
+				funeral = append(funeral, g)
 			}
 		case "s":
 			if err := s.Spare(p.Path); err != nil {
@@ -257,6 +276,18 @@ func walkthrough(s *grave.Store) error {
 	}
 	report(&cemetery{quiet: c.quiet, uses: c.uses, snap: c.snap, alive: c.alive}, res)
 	return nil
+}
+
+// farewell sums up a session's burials.
+func farewell(graves []*grave.Grave) {
+	if len(graves) == 0 {
+		return
+	}
+	var freed int64
+	for _, g := range graves {
+		freed += g.Bytes - g.Archive
+	}
+	fmt.Printf("\n  %s %s laid to rest. %s freed.\n", green("Amen."), count(len(graves), "project"), size(max(0, freed)))
 }
 
 func why(s *grave.Store, path string) error {
@@ -293,6 +324,20 @@ func why(s *grave.Store, path string) error {
 	return nil
 }
 
+// examine finds the project in a folder.
+func examine(folder string) (*scan.Project, error) {
+	abs, err := filepath.Abs(folder)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range doScan().Projects {
+		if p.Path == abs {
+			return p, nil
+		}
+	}
+	return nil, fmt.Errorf("%s is not a project graveyard recognises; try graveyard why", abs)
+}
+
 func shareCmd(s *grave.Store, args []string) error {
 	fs := flag.NewFlagSet("share", flag.ContinueOnError)
 	hide := fs.Bool("hide-names", false, "no names or commit messages")
@@ -316,7 +361,8 @@ func shareCmd(s *grave.Store, args []string) error {
 	c := survey(doScan(), s.Spared())
 	var stones []share.Stone
 	// The projects you worked on most stand at the front.
-	mine := append([]*scan.Project{}, c.yours...)
+	buried := atRest(s)
+	mine := append(append([]*scan.Project{}, c.yours...), buried...)
 	sort.SliceStable(mine, func(i, j int) bool { return mine[i].Commits > mine[j].Commits })
 	for i, p := range mine {
 		st := share.Stone{Name: clean(p.Name), Dates: dates(p), Words: clean(p.LastWords), Cause: clean(p.Cause),
@@ -332,8 +378,7 @@ func shareCmd(s *grave.Store, args []string) error {
 	if len(stones) == 0 {
 		return fmt.Errorf("no graves of yours to draw")
 	}
-	sum := fmt.Sprintf("%d graves. %s of regret.", len(c.yours), size(total(c.yours)))
-	if err := share.PNG(*out, stones, sum); err != nil {
+	if err := share.PNG(*out, stones, tally(mine, buried)); err != nil {
 		return err
 	}
 	fmt.Println("  Saved " + *out)
@@ -408,10 +453,30 @@ func run(args []string) error {
 	case "stats":
 		banner()
 		fmt.Println()
-		for _, l := range stats(survey(doScan(), s.Spared()).yours) {
+		buried := atRest(s)
+		for _, l := range stats(append(survey(doScan(), s.Spared()).yours, buried...)) {
 			fmt.Println("  " + l)
 		}
+		if len(buried) > 0 {
+			fmt.Println("  " + label("At rest", fmt.Sprintf("%d of them, safely buried", len(buried))))
+		}
 		return nil
+	case "omens":
+		banner()
+		fmt.Println()
+		signs := omens(doScan().Projects, s.Spared(), time.Now())
+		for _, l := range signs {
+			fmt.Println("  " + l)
+		}
+		if len(signs) == 0 {
+			fmt.Println("  No omens. Everything of yours is either busy or already dead.")
+		}
+		return nil
+	case "exhume":
+		if len(args) != 2 {
+			return fmt.Errorf("usage: graveyard exhume <name> <file or folder in it>")
+		}
+		return exhume(s, args[0], args[1])
 	case "share", "--share":
 		return shareCmd(s, args)
 	case "list":
@@ -431,6 +496,21 @@ func run(args []string) error {
 	switch cmd {
 	case "why":
 		return why(s, what)
+	case "visit":
+		g, err := s.Find(what)
+		if err != nil {
+			return err
+		}
+		visit(s, g)
+		return nil
+	case "autopsy":
+		p, err := examine(what)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("\n  %s  %s\n", bold(clean(p.Name)), grey(clean(p.Path)))
+		showAutopsy(p)
+		return nil
 	case "spare":
 		abs, err := filepath.Abs(what)
 		if err != nil {
@@ -451,23 +531,14 @@ func run(args []string) error {
 		}
 		return nil
 	case "bury":
-		abs, err := filepath.Abs(what)
+		found, err := examine(what)
 		if err != nil {
 			return err
-		}
-		var found *scan.Project
-		for _, p := range doScan().Projects {
-			if p.Path == abs {
-				found = p
-			}
-		}
-		if found == nil {
-			return fmt.Errorf("%s is not a project graveyard recognises, so it won't bury it", abs)
 		}
 		if !found.Dead {
 			return fmt.Errorf("%s is alive (last activity %s)", found.Name, found.Died.Format("2 Jan 2006"))
 		}
-		_, err = bury(s, found, abs, found.Cause)
+		_, err = bury(s, found, found.Path, found.Cause)
 		return err
 	}
 	return fmt.Errorf("unknown command %q; try graveyard help", cmd)

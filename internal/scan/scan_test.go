@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -117,7 +118,26 @@ func TestHostileRepoConfigRunsNothing(t *testing.T) {
 	f.Git(t, dir, f.Old, "config", "core.fsmonitor", script)
 	f.Git(t, dir, f.Old, "config", "filter.x.clean", script)
 	f.Write(t, filepath.Join(dir, "main.go"), "package main // touched\n")
-	scan.Run(scan.Options{Roots: []string{home}})
+	// A signed commit makes git run gpg.program, if the config asks to see signatures.
+	f.Git(t, dir, f.Old, "config", "gpg.program", script)
+	f.Git(t, dir, f.Old, "config", "log.showSignature", "true")
+	raw := filepath.Join(home, "commit")
+	f.Write(t, raw, "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor x <x@y.test> 1600000000 +0000\n"+
+		"committer x <x@y.test> 1600000000 +0000\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n abc\n -----END PGP SIGNATURE-----\n\nsigned\n")
+	f.Git(t, dir, f.Old, "hash-object", "-t", "tree", "-w", os.DevNull)
+	id, err := scan.Git(dir, "hash-object", "-t", "commit", "-w", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Git(t, dir, f.Old, "update-ref", "refs/heads/signed", strings.TrimSpace(id))
+	os.Remove(marker) // setting up may have run it
+	for _, p := range scan.Run(scan.Options{Roots: []string{home}}).Projects {
+		if len(scan.History(p.Path)) != 2 {
+			t.Error("the signed commit was not read")
+		}
+		scan.Unpushed(p.Path)
+		scan.Promises(p)
+	}
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("scanning executed a command from the repository's config")
 	}

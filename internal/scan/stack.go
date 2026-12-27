@@ -40,8 +40,19 @@ var pyFrameworks = []struct{ key, name string }{
 
 // Stack describes the top languages of a project, then its main framework.
 func Stack(dir string, files []string) []string {
+	return append(Languages(files), framework(dir)...)
+}
+
+// Languages returns the two most used languages, leaving out installed packages.
+func Languages(files []string) []string {
 	count := map[string]int{}
+files:
 	for _, f := range files {
+		for _, part := range strings.Split(strings.ToLower(f), "/") {
+			if skipNames[part] != "" {
+				continue files
+			}
+		}
 		if l := languages[strings.ToLower(filepath.Ext(f))]; l != "" {
 			count[l]++
 		}
@@ -66,7 +77,7 @@ func Stack(dir string, files []string) []string {
 	if len(real) > 2 {
 		real = real[:2]
 	}
-	return append(real, framework(dir)...)
+	return real
 }
 
 func framework(dir string) []string {

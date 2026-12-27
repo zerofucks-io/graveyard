@@ -1,9 +1,7 @@
 package grave
 
 import (
-	"archive/tar"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,41 +64,9 @@ func (s *Store) Raise(g *Grave) error {
 	}
 	defer root.Close()
 
-	var links []*tar.Header
-	restoring := s.stage("Restoring", size)
-	err = each(s.archive(g.ID), func(h *tar.Header, r io.Reader) error {
-		name := filepath.FromSlash(strings.TrimSuffix(h.Name, "/"))
-		if name == "." {
-			return nil
-		}
-		if !filepath.IsLocal(name) {
-			return fmt.Errorf("unsafe path in archive: %s", h.Name)
-		}
-		switch h.Typeflag {
-		case tar.TypeDir:
-			return root.MkdirAll(name, 0o700)
-		case tar.TypeSymlink:
-			links = append(links, h)
-			return nil
-		}
-		f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err != nil {
-			return err
-		}
-		if _, err := io.Copy(f, restoring.reader(r)); err != nil {
-			f.Close()
-			return err
-		}
-		return f.Close()
-	})
-	if err != nil {
+	everything := func(name string) (string, bool) { return name, true }
+	if err := extract(s.archive(g.ID), root, s.stage("Restoring", size), everything); err != nil {
 		return err
-	}
-	// Links come last so no file is ever written through one.
-	for _, h := range links {
-		if err := root.Symlink(h.Linkname, filepath.FromSlash(h.Name)); err != nil {
-			return fmt.Errorf("can't recreate link %s: %w", h.Name, err)
-		}
 	}
 	checking := s.stage("Checking", size)
 	for _, e := range g.Entries {

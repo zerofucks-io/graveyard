@@ -81,23 +81,22 @@ func stats(ps []*scan.Project) []string {
 			night++
 		}
 	}
-	line := func(label, text string) string { return fmt.Sprintf("%-20s %s", label, text) }
 	out := []string{
-		line("Graves", fmt.Sprintf("%d, %s of regret", len(ps), size(total(ps)))),
-		line("Average lifespan", lifespan(sum/time.Duration(len(ps)))),
-		line("Longest life", clean(oldest.Name)+", "+lifespan(life(oldest))),
-		line("Shortest life", clean(youngest.Name)+", "+lifespan(life(youngest))),
-		line("Most loved", clean(loved.Name)+", "+count(loved.Commits, "commit")),
+		label("Graves", fmt.Sprintf("%d, %s of regret", len(ps), size(total(ps)))),
+		label("Average lifespan", lifespan(sum/time.Duration(len(ps)))),
+		label("Longest life", clean(oldest.Name)+", "+lifespan(life(oldest))),
+		label("Shortest life", clean(youngest.Name)+", "+lifespan(life(youngest))),
+		label("Most loved", clean(loved.Name)+", "+count(loved.Commits, "commit")),
 	}
 	if l, n := top(langs); n > 0 {
-		out = append(out, line("Weapon of choice", fmt.Sprintf("%s (%s)", l, count(n, "victim"))))
+		out = append(out, label("Weapon of choice", fmt.Sprintf("%s (%s)", l, count(n, "victim"))))
 	}
 	m, n := top(months)
-	out = append(out, line("Deadliest month", fmt.Sprintf("%s (%s)", m, count(n, "death"))))
+	out = append(out, label("Deadliest month", fmt.Sprintf("%s (%s)", m, count(n, "death"))))
 	cause, n := top(causes)
-	out = append(out, line("Top cause of death", fmt.Sprintf("%s (%d)", clean(cause), n)))
+	out = append(out, label("Top cause of death", fmt.Sprintf("%s (%d)", clean(cause), n)))
 	if night > 0 {
-		out = append(out, line("Died after midnight", fmt.Sprintf("%d. Go to bed.", night)))
+		out = append(out, label("Died after midnight", fmt.Sprintf("%d. Go to bed.", night)))
 	}
 	return out
 }

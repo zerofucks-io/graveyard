@@ -191,7 +191,7 @@ func (s *Store) Bury(p *Plan, cause string) (*Grave, error) {
 		return nil, fmt.Errorf("not enough free space in %s for %d bytes", s.Dir, p.Bytes)
 	}
 	g := &Grave{ID: newID(p.Path, time.Now()), Name: filepath.Base(p.Path), Path: p.Path, Buried: time.Now(),
-		Cause: cause, Bytes: p.Freed, Left: p.Left, Packages: p.Packages, Entries: p.Entries, State: "deleting"}
+		Cause: cause, Bytes: p.Freed, Left: p.Left, Packages: p.Packages, Entries: p.Entries, Epitaph: p.Epitaph, State: "deleting"}
 	final := s.archive(g.ID)
 	partial := final + ".partial"
 	err = s.write(partial, p.Path, p.Entries, s.stage("Archiving", p.Bytes))

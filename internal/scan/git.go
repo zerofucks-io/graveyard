@@ -2,6 +2,7 @@ package scan
 
 import (
 	"bytes"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -9,10 +10,13 @@ import (
 )
 
 // Git runs git in dir without letting the repository's own configuration
-// execute anything: no fsmonitor, no hooks, no index refresh.
+// execute anything: no fsmonitor, no hooks, no index refresh, no signature
+// checks, and no fetching of missing objects.
 func Git(dir string, args ...string) (string, error) {
-	base := []string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=", "-C", dir}
+	base := []string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=",
+		"-c", "log.showSignature=false", "-C", dir}
 	cmd := exec.Command("git", append(base, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=")
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	err := cmd.Run()

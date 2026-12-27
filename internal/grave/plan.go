@@ -44,6 +44,7 @@ type Plan struct {
 	Recent   string // a file git ignores that changed lately
 	RecentAt time.Time
 	Packages map[string][]string
+	Epitaph  *Epitaph // optional, kept with the grave
 }
 
 // rebuildable is true only if git ignores the folder, tracks nothing in it,

@@ -32,6 +32,7 @@ type Grave struct {
 	Archive  int64               `json:"archive_bytes"`
 	Left     []string            `json:"left_out,omitempty"`
 	Packages map[string][]string `json:"python_packages,omitempty"`
+	Epitaph  *Epitaph            `json:"epitaph,omitempty"`
 	Entries  []Entry             `json:"entries"`
 }
 
